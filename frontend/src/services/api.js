@@ -1,15 +1,15 @@
 
 import axios from "axios"
 
+const rawBaseUrl =
+  import.meta.env.VITE_API_URL || "http://127.0.0.1:5000/api"
+
+// Defensive: a stray leading/trailing space or slash in VITE_API_URL would
+// otherwise produce malformed paths such as "//chat/regenerate".
+const baseURL = rawBaseUrl.trim().replace(/\/+$/, "")
+
 const api = axios.create({
-  baseURL:
-    import.meta.env.VITE_API_URL ||
-    "http://127.0.0.1:5000/api",
-
-  headers: {
-    "Content-Type": "application/json",
-  },
-
+  baseURL,
   timeout: 30000,
 })
 

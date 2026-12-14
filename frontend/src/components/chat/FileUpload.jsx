@@ -1,14 +1,39 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Paperclip, Loader2 } from "lucide-react";
+import { validateUploadFile } from "../../utils/fileValidation";
 
-export default function FileUpload({ onFileSelect, uploading = false, disabled = false }) {
+export default function FileUpload({
+  onFileSelect,
+  onError,
+  uploading = false,
+  disabled = false,
+}) {
   const inputRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+
+  const handleFile = async (file) => {
+    if (!file) return;
+
+    const validationError = validateUploadFile(file);
+    if (validationError) {
+      onError?.(validationError);
+      return;
+    }
+
+    await onFileSelect(file);
+  };
 
   const handleChange = async (event) => {
     const file = event.target.files?.[0];
-    if (!file) return;
-    await onFileSelect(file);
     event.target.value = "";
+    await handleFile(file);
+  };
+
+  const handleDrop = async (event) => {
+    event.preventDefault();
+    setDragging(false);
+    if (disabled || uploading) return;
+    await handleFile(event.dataTransfer.files?.[0]);
   };
 
   return (
@@ -16,7 +41,7 @@ export default function FileUpload({ onFileSelect, uploading = false, disabled =
       <input
         ref={inputRef}
         type="file"
-        accept=".pdf,.txt,.md,.csv,.docx,.png,.jpg,.jpeg,.webp"
+        accept=".pdf,.docx,.txt,.csv"
         className="hidden"
         onChange={handleChange}
       />
@@ -24,9 +49,19 @@ export default function FileUpload({ onFileSelect, uploading = false, disabled =
         type="button"
         disabled={disabled || uploading}
         onClick={() => inputRef.current?.click()}
-        title="Attach document or image"
-        aria-label="Attach document or image"
-        className="rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 dark:hover:bg-slate-800 dark:hover:text-white"
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!disabled && !uploading) setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+        title="Attach a PDF, DOCX, TXT or CSV file"
+        aria-label="Attach document"
+        className={`rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 dark:hover:bg-slate-800 dark:hover:text-white ${
+          dragging
+            ? "bg-blue-50 text-blue-600 ring-2 ring-blue-400 dark:bg-blue-950"
+            : ""
+        }`}
       >
         {uploading ? (
           <Loader2 size={18} className="animate-spin text-blue-500" />

@@ -3,7 +3,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from extensions import db
 from app.models import User, UploadedFile, AIModel, Conversation, DocumentSession
-from app.services.retrieval_service import retrieve_relevant_chunks
+from app.services.retrieval_service import search_document_chunks
 from app.services.ollama_service import generate_response, DEFAULT_MODEL
 
 documents_bp = Blueprint(
@@ -71,15 +71,43 @@ def ask_document(file_id):
             "message": "Selected AI model is not available"
         }), 400
 
-    chunks = retrieve_relevant_chunks([uploaded.id], question.strip(), top_k=5)
-    if not chunks:
+    chunks = []
+    if uploaded.status != "ready":
         return jsonify({
             "success": False,
-            "message": "No extracted text chunks are available for this file."
+            "message": (
+                "This document has not been processed for search yet. "
+                "Process it first."
+            )
+        }), 409
+
+    try:
+        results = search_document_chunks(
+            file_id=uploaded.id,
+            user_id=user.id,
+            question=question.strip(),
+            top_k=5,
+        )
+    except Exception:
+        return jsonify({
+            "success": False,
+            "message": (
+                "Could not search the document. Check that Ollama and the "
+                "embedding model are available."
+            )
+        }), 503
+
+    if not results:
+        return jsonify({
+            "success": False,
+            "message": "This document has no indexed text to answer from."
         }), 400
 
+    chunks = [entry["chunk"] for entry in results]
     context = "\n\n".join(
-        f"[Excerpt {c.chunk_index + 1}]\n{c.content}"
+        f"[Excerpt {c.chunk_index + 1}"
+        + (f" | page {c.page_number}" if c.page_number else "")
+        + f"]\n{c.content}"
         for c in chunks
     )
 
@@ -117,7 +145,16 @@ def ask_document(file_id):
         "question": question.strip(),
         "answer": result["content"],
         "model": result["model"],
-        "sources": [c.to_dict() for c in chunks],
+        "sources": [
+            {
+                "file_id": uploaded.id,
+                "filename": uploaded.original_filename,
+                "page_number": entry["chunk"].page_number,
+                "chunk_index": entry["chunk"].chunk_index,
+                "relevance": entry["relevance"],
+            }
+            for entry in results
+        ],
     }), 200
 
 

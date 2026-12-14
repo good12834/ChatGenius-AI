@@ -29,7 +29,23 @@ DEFAULT_MODELS = [
         "description": "Google Gemma language model",
         "is_default": False,
         "context_length": 8192
-    }
+    },
+    {
+        "name": "Gemma 4 (E4B)",
+        "model_key": "gemma4:e4b",
+        "provider": "ollama",
+        "description": "Google Gemma 4 instruction-following model",
+        "is_default": False,
+        "context_length": 8192
+    },
+    {
+        "name": "Llama 3.2 (3B)",
+        "model_key": "llama3.2:3b",
+        "provider": "ollama",
+        "description": "Smaller Llama 3.2 variant for faster inference",
+        "is_default": False,
+        "context_length": 8192
+    },
 ]
 
 with app.app_context():

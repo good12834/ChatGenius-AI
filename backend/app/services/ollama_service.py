@@ -1,5 +1,7 @@
 import os
-import threading
+
+import httpx
+from flask import current_app
 from ollama import Client
 
 
@@ -8,60 +10,31 @@ OLLAMA_HOST = os.getenv(
     "http://localhost:11434"
 )
 
-DEFAULT_MODEL = os.getenv(
-    "OLLAMA_DEFAULT_MODEL",
-    "llama3.2"
+DEFAULT_MODEL = (
+    os.getenv("OLLAMA_DEFAULT_MODEL")
+    or os.getenv("OLLAMA_DEFAULT_CHAT_MODEL", "llama3.2")
 )
 
 TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "120"))
+
+# Ollama defaults to the model's full training context, which can require a
+# very large KV-cache allocation (multiple GB) and fail with out-of-memory
+# on typical machines. A bounded context keeps chat requests reliable.
+DEFAULT_CONTEXT_LENGTH = int(
+    os.getenv("OLLAMA_CONTEXT_LENGTH", "8192")
+)
 
 client = Client(
     host=OLLAMA_HOST,
     timeout=TIMEOUT
 )
 
-_ACTIVE_STREAMS_LOCK = threading.Lock()
-_ACTIVE_STREAMS = {}
 
-
-class GenerationCancelledError(Exception):
-    """Raised when an active Ollama stream is cancelled by the user."""
-
-
-def is_job_cancelled(job_id):
-    if not job_id:
-        return False
-
-    with _ACTIVE_STREAMS_LOCK:
-        entry = _ACTIVE_STREAMS.get(job_id)
-        return bool(entry and entry["cancel_event"].is_set())
-
-
-def cancel_stream_job(job_id):
-    """Signal an active streaming job to stop and close its underlying stream."""
-    with _ACTIVE_STREAMS_LOCK:
-        entry = _ACTIVE_STREAMS.get(job_id)
-        if not entry:
-            return False
-
-        entry["cancel_event"].set()
-        stream_obj = entry.get("stream")
-        stream_client = entry.get("client")
-
-    if stream_obj and hasattr(stream_obj, "close"):
-        try:
-            stream_obj.close()
-        except Exception:
-            pass
-
-    if stream_client and hasattr(stream_client, "_client"):
-        try:
-            stream_client._client.close()
-        except Exception:
-            pass
-
-    return True
-
+def _build_options(temperature, context_length=None):
+    return {
+        "temperature": temperature,
+        "num_ctx": context_length or DEFAULT_CONTEXT_LENGTH,
+    }
 
 def check_ollama_connection():
     """Check whether the Ollama server is reachable."""
@@ -93,15 +66,14 @@ def get_available_models():
 def generate_response(
     messages,
     model=DEFAULT_MODEL,
-    temperature=0.7
+    temperature=0.7,
+    context_length=None
 ):
     """Generate a complete AI response."""
     response = client.chat(
         model=model,
         messages=messages,
-        options={
-            "temperature": temperature
-        },
+        options=_build_options(temperature, context_length),
         stream=False
     )
 
@@ -113,59 +85,94 @@ def generate_response(
     }
 
 
+def _chunk_content(chunk):
+    """Extract text from an Ollama stream chunk across client versions."""
+    if isinstance(chunk, dict):
+        message = chunk.get("message") or {}
+        return message.get("content") if isinstance(message, dict) else None
+
+    message = getattr(chunk, "message", None)
+    if message is None:
+        return None
+
+    if isinstance(message, dict):
+        return message.get("content")
+
+    return getattr(message, "content", None)
+
+
 def stream_response(
     messages,
     model=DEFAULT_MODEL,
     temperature=0.7,
-    job_id=None
+    context_length=None
 ):
-    """Yield response chunks from Ollama, supporting backend cancellation via job_id."""
-    stream_client = Client(host=OLLAMA_HOST, timeout=TIMEOUT) if job_id else client
-    cancel_event = threading.Event()
+    """Yield plain text tokens from a streaming Ollama chat response."""
+    stream = client.chat(
+        model=model,
+        messages=messages,
+        options=_build_options(temperature, context_length),
+        stream=True
+    )
 
-    if job_id:
-        with _ACTIVE_STREAMS_LOCK:
-            _ACTIVE_STREAMS[job_id] = {
-                "cancel_event": cancel_event,
-                "client": stream_client,
-                "stream": None,
-            }
+    for chunk in stream:
+        content = _chunk_content(chunk)
+        if content:
+            yield content
 
-    try:
-        stream = stream_client.chat(
-            model=model,
-            messages=messages,
-            options={
-                "temperature": temperature
-            },
-            stream=True
+
+class OllamaService:
+    @staticmethod
+    def generate_response(prompt):
+        """Generate a complete response using the local Ollama model."""
+        if not current_app.config.get("OLLAMA_ENABLED", True):
+            raise RuntimeError("Ollama integration is disabled.")
+
+        base_url = current_app.config.get("OLLAMA_HOST", OLLAMA_HOST)
+        model = current_app.config.get(
+            "OLLAMA_DEFAULT_MODEL",
+            DEFAULT_MODEL
         )
+        timeout = current_app.config.get("AI_REQUEST_TIMEOUT", 120)
 
-        if job_id:
-            with _ACTIVE_STREAMS_LOCK:
-                if job_id in _ACTIVE_STREAMS:
-                    _ACTIVE_STREAMS[job_id]["stream"] = stream
+        local_client = Client(host=base_url, timeout=timeout)
 
-        for chunk in stream:
-            if cancel_event.is_set():
-                raise GenerationCancelledError("Generation stopped by user")
+        try:
+            response = local_client.chat(
+                model=model,
+                messages=[
+                    {"role": "user", "content": prompt}
+                ],
+                options=_build_options(0.7),
+                stream=False
+            )
+        except httpx.ReadTimeout:
+            raise RuntimeError(
+                "Ollama request timed out. The local model is still "
+                "thinking; try a shorter question, pick a smaller model, "
+                "or increase AI_REQUEST_TIMEOUT."
+            ) from None
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            raise RuntimeError(
+                f"Could not connect to Ollama at {base_url}. "
+                "Make sure Ollama is running."
+            ) from None
+        except httpx.RequestError as error:
+            raise RuntimeError(
+                f"Ollama request failed: {error}"
+            ) from error
 
-            content = chunk.message.content
-            if content:
-                yield content
+        answer = (
+            getattr(getattr(response, "message", None), "content", None)
+            or ""
+        ).strip()
 
-        if cancel_event.is_set():
-            raise GenerationCancelledError("Generation stopped by user")
-    except Exception:
-        if cancel_event.is_set():
-            raise GenerationCancelledError("Generation stopped by user")
-        raise
-    finally:
-        if job_id:
-            with _ACTIVE_STREAMS_LOCK:
-                _ACTIVE_STREAMS.pop(job_id, None)
-            if hasattr(stream_client, "_client"):
-                try:
-                    stream_client._client.close()
-                except Exception:
-                    pass
+        if not answer:
+            raise RuntimeError("Ollama returned an empty response.")
+
+        return {
+            "success": True,
+            "provider": "ollama",
+            "model": model,
+            "answer": answer,
+        }

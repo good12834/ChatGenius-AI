@@ -11,8 +11,9 @@ import {
 } from "../services/conversationApi";
 import {
   streamChat,
-  regenerateChat,
-  editChatMessage,
+  streamUnifiedChat,
+  regenerateChatResponse,
+  editAndResendMessage,
   stopGenerationJob,
 } from "../services/chatApi";
 import { saveMemory } from "../services/memoryApi";
@@ -23,9 +24,11 @@ export default function useChat() {
   const [activeConversationId, setActiveConversationId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [attachedFiles, setAttachedFiles] = useState([]);
-  const [selectedModel, setSelectedModel] = useState("llama3.2");
+  const [selectedModel, setSelectedModel] = useState("auto");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [isRegenerating, setIsRegenerating] = useState(false);
+  const [generationId, setGenerationId] = useState(null);
   const [error, setError] = useState("");
   const controllerRef = useRef(null);
   const activeJobIdRef = useRef(null);
@@ -77,21 +80,25 @@ export default function useChat() {
   };
 
   const newConversation = async () => {
-    if (sending) return null;
-    try {
-      setError("");
-      const conversation = await createConversation();
-      setConversations((previous) => [conversation, ...previous]);
-      setActiveConversationId(conversation.id);
-      setMessages([]);
-      setAttachedFiles([]);
-      return conversation;
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Could not create conversation"
-      );
-      return null;
+    // Ask the backend to stop the active generation before disconnecting,
+    // then start with a truly blank page.
+    if (activeJobIdRef.current) {
+      stopGenerationJob(activeJobIdRef.current).catch(() => {});
     }
+
+    if (controllerRef.current) {
+      controllerRef.current.abort();
+      controllerRef.current = null;
+    }
+    activeJobIdRef.current = null;
+
+    setSending(false);
+    setGenerationId(null);
+    setError("");
+    setActiveConversationId(null);
+    setMessages([]);
+    setAttachedFiles([]);
+    return null;
   };
 
   const sendMessage = async (content, pendingFileIds = []) => {
@@ -100,9 +107,17 @@ export default function useChat() {
     let conversationId = activeConversationId;
 
     if (!conversationId) {
-      const conversation = await newConversation();
-      if (!conversation) return;
-      conversationId = conversation.id;
+      try {
+        const conversation = await createConversation();
+        conversationId = conversation.id;
+        setActiveConversationId(conversation.id);
+        setConversations((previous) => [conversation, ...previous]);
+      } catch (err) {
+        setError(
+          err.response?.data?.message || "Could not create conversation"
+        );
+        return;
+      }
     }
 
     const userText = content.trim();
@@ -113,6 +128,7 @@ export default function useChat() {
     setError("");
     controllerRef.current = abortController;
     activeJobIdRef.current = null;
+    setGenerationId(null);
 
     setMessages((previous) => [
       ...previous,
@@ -130,15 +146,19 @@ export default function useChat() {
     ]);
 
     try {
-      const result = await streamChat({
+      const useUnified = ["auto", "gemini"].includes(selectedModel);
+      const streamArgs = {
         conversationId,
         content: userText,
+        message: userText,
         model: selectedModel,
         fileIds: pendingFileIds,
         signal: abortController.signal,
         onStart: (data) => {
-          if (data.job_id) {
-            activeJobIdRef.current = data.job_id;
+          const id = data.generation_id || data.job_id;
+          if (id) {
+            activeJobIdRef.current = id;
+            setGenerationId(id);
           }
           if (data.user_message) {
             setMessages((previous) =>
@@ -160,7 +180,24 @@ export default function useChat() {
             )
           );
         },
-      });
+        onCancelled: (partialContent) => {
+          setMessages((previous) =>
+            previous.map((message) =>
+              message.id === `${temporaryId}-assistant`
+                ? {
+                    ...message,
+                    content: message.content || partialContent || "",
+                    isStreaming: false,
+                  }
+                : message
+            )
+          );
+        },
+      };
+
+      const result = useUnified
+        ? await streamUnifiedChat(streamArgs)
+        : await streamChat(streamArgs);
 
       if (result?.stopped) {
         setMessages((previous) =>
@@ -180,6 +217,12 @@ export default function useChat() {
 
       await loadConversations();
     } catch (err) {
+      // Ignore errors from a turn that was already superseded (the user
+      // started a new chat or another request).
+      if (controllerRef.current !== abortController) {
+        return;
+      }
+
       if (err.name !== "AbortError") {
         setError(err.message || "Unable to generate AI response");
         setMessages((previous) =>
@@ -197,9 +240,12 @@ export default function useChat() {
         );
       }
     } finally {
-      setSending(false);
-      controllerRef.current = null;
-      activeJobIdRef.current = null;
+      if (controllerRef.current === abortController) {
+        setSending(false);
+        setGenerationId(null);
+        controllerRef.current = null;
+        activeJobIdRef.current = null;
+      }
     }
   };
 
@@ -208,9 +254,11 @@ export default function useChat() {
     const abortController = new AbortController();
 
     setSending(true);
+    setIsRegenerating(true);
     setError("");
     controllerRef.current = abortController;
     activeJobIdRef.current = null;
+    setGenerationId(null);
 
     setMessages([
       ...baseMessages,
@@ -223,13 +271,15 @@ export default function useChat() {
     ]);
 
     try {
-      const result = await regenerateChat({
+      const result = await regenerateChatResponse({
         conversationId,
         model: selectedModel,
         signal: abortController.signal,
         onStart: (data) => {
-          if (data.job_id) {
-            activeJobIdRef.current = data.job_id;
+          const id = data.generation_id || data.job_id;
+          if (id) {
+            activeJobIdRef.current = id;
+            setGenerationId(id);
           }
         },
         onToken: (token) => {
@@ -239,6 +289,19 @@ export default function useChat() {
                 ? {
                     ...message,
                     content: message.content + token,
+                  }
+                : message
+            )
+          );
+        },
+        onCancelled: (partialContent) => {
+          setMessages((previous) =>
+            previous.map((message) =>
+              message.id === temporaryAssistantId
+                ? {
+                    ...message,
+                    content: message.content || partialContent || "",
+                    isStreaming: false,
                   }
                 : message
             )
@@ -257,13 +320,19 @@ export default function useChat() {
       } else {
         setMessages((previous) =>
           previous.map((message) =>
-            message.id === temporaryAssistantId ? result : message
+            message.id === temporaryAssistantId
+              ? result.assistant_message
+              : message
           )
         );
       }
 
       await loadConversations();
     } catch (err) {
+      if (controllerRef.current !== abortController) {
+        return;
+      }
+
       if (err.name !== "AbortError") {
         setError(err.message || "Unable to regenerate AI response");
         setMessages(baseMessages);
@@ -277,14 +346,19 @@ export default function useChat() {
         );
       }
     } finally {
-      setSending(false);
-      controllerRef.current = null;
-      activeJobIdRef.current = null;
+      if (controllerRef.current === abortController) {
+        setSending(false);
+        setIsRegenerating(false);
+        setGenerationId(null);
+        controllerRef.current = null;
+        activeJobIdRef.current = null;
+      }
     }
   };
 
   const regenerateLastResponse = async () => {
-    if (!activeConversationId || sending || messages.length < 1) return;
+    if (!activeConversationId || sending || isRegenerating || messages.length < 1)
+      return;
 
     const lastMessage = messages[messages.length - 1];
     if (lastMessage.role === "assistant" && messages.length >= 2) {
@@ -294,34 +368,100 @@ export default function useChat() {
     }
   };
 
-  const editAndResendMessage = async (messageId, newContent) => {
-    if (!activeConversationId || sending || !newContent.trim()) return;
-    if (typeof messageId !== "number") return;
+  const editMessageAndResend = useCallback(async (messageId, content) => {
+    if (!activeConversationId || sending || isRegenerating) {
+      return false;
+    }
+
+    if (typeof messageId !== "number" || !content?.trim()) {
+      return false;
+    }
+
+    setSending(true);
+    setError("");
 
     try {
-      setError("");
-      const data = await editChatMessage(messageId, newContent.trim());
-      await _runRegenerateStream(activeConversationId, data.messages || []);
+      const result = await editAndResendMessage({
+        messageId,
+        content: content.trim(),
+        model: selectedModel,
+      });
+
+      if (
+        !result.success ||
+        !result.user_message ||
+        !result.assistant_message
+      ) {
+        throw new Error(result.message || "Could not edit message");
+      }
+
+      // The backend has already removed later messages and saved the new
+      // turn. Replace the stale history with the saved messages.
+      setMessages((previousMessages) => {
+        const editedIndex = previousMessages.findIndex(
+          (item) => item.id === messageId
+        );
+
+        if (editedIndex === -1) {
+          return previousMessages;
+        }
+
+        return [
+          ...previousMessages.slice(0, editedIndex),
+          result.user_message,
+          result.assistant_message,
+        ];
+      });
+
+      await loadConversations();
+
+      return true;
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to edit message");
+      console.error("Edit message failed:", err);
+
+      setError(
+        err.response?.data?.message ||
+        err.message ||
+        "Unable to edit message"
+      );
+
+      return false;
+    } finally {
+      setSending(false);
     }
-  };
+  }, [
+    activeConversationId,
+    sending,
+    isRegenerating,
+    selectedModel,
+    loadConversations,
+  ]);
 
   const stopGeneration = async () => {
     const jobId = activeJobIdRef.current;
     const ctrl = controllerRef.current;
 
+    // Ask the backend first: the stop request needs the SSE connection to
+    // still be open for the server to record the cancellation.
     if (jobId) {
       try {
         await stopGenerationJob(jobId);
       } catch {
-        // Fallback to browser abort below.
+        // Fall back to aborting the browser stream below.
       }
     }
 
-    setTimeout(() => {
-      ctrl?.abort();
-    }, 150);
+    if (ctrl) {
+      // Give the server a moment to save the partial answer, then make sure
+      // the browser stops reading the stream.
+      setTimeout(() => ctrl.abort(), 150);
+      return;
+    }
+
+    setSending(false);
+    setIsRegenerating(false);
+    setGenerationId(null);
+    activeJobIdRef.current = null;
   };
 
   const saveMessageAsMemory = async (content) => {
@@ -424,12 +564,15 @@ export default function useChat() {
     setSelectedModel,
     loading,
     sending,
+    isRegenerating,
+    generationId,
     error,
     openConversation,
     newConversation,
     sendMessage,
     regenerateLastResponse,
-    editAndResendMessage,
+    regenerateMessage: regenerateLastResponse,
+    editMessageAndResend,
     stopGeneration,
     saveMessageAsMemory,
     renameChat,

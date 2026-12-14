@@ -9,6 +9,7 @@ import {
   LogOut,
   FileText,
   Brain,
+  Database,
 } from "lucide-react";
 import ConversationItem from "./ConversationItem";
 
@@ -79,6 +80,14 @@ export default function ChatSidebar({
         >
           <FileText size={16} />
           Documents
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate("/knowledge-bases")}
+          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          <Database size={16} />
+          Knowledge Base
         </button>
         <button
           type="button"

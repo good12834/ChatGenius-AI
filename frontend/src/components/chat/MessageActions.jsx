@@ -8,6 +8,7 @@ export default function MessageActions({
   isLastAssistant,
   canRegenerate,
   canEdit,
+  isRegenerating = false,
   onCopy,
   onRegenerate,
   onStartEdit,
@@ -49,11 +50,16 @@ export default function MessageActions({
           {isLastAssistant && canRegenerate && onRegenerate && (
             <button
               type="button"
-              onClick={onRegenerate}
-              className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              onClick={() => onRegenerate(message)}
+              disabled={isRegenerating}
+              title="Regenerate response"
+              className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
             >
-              <RotateCcw size={14} />
-              Regenerate
+              <RotateCcw
+                size={14}
+                className={isRegenerating ? "animate-spin" : ""}
+              />
+              {isRegenerating ? "Regenerating..." : "Regenerate"}
             </button>
           )}
         </>

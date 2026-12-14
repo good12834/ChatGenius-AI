@@ -11,10 +11,12 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@xyflow/react": "^13.1.0",
     "axios": "^1.22.0",
-    "lucide-react": "^1.87.0",
+    "lucide-react": "^1.91.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-hot-toast": "^2.6.1",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.7",
     "react-syntax-highlighter": "^16.1.2",

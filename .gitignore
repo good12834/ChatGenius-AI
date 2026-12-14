@@ -11,6 +11,8 @@ backend/venv/
 
 # Uploaded files
 backend/uploads/
+backend/private_uploads/
+backend/private_reports/
 
 # Node
 frontend/node_modules/

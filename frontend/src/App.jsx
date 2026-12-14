@@ -12,8 +12,12 @@ import Login from "./pages/Login"
 import Register from "./pages/Register"
 import Dashboard from "./pages/Dashboard"
 import Documents from "./pages/Documents"
+import KnowledgeBase from "./pages/KnowledgeBase"
+import KnowledgeBaseDetail from "./pages/KnowledgeBaseDetail"
 import MemorySettings from "./pages/MemorySettings"
+import ChatPage from "./pages/ChatPage"
 import ProtectedRoute from "./components/ProtectedRoute"
+import { Toaster } from "react-hot-toast"
 
 function GuestRoute({ children }) {
   const { user, loading } = useAuth()
@@ -84,8 +88,20 @@ function AppRoutes() {
           element={<Documents />}
         />
         <Route
+          path="/knowledge-bases"
+          element={<KnowledgeBase />}
+        />
+        <Route
+          path="/knowledge-bases/:id"
+          element={<KnowledgeBaseDetail />}
+        />
+        <Route
           path="/memory"
           element={<MemorySettings />}
+        />
+        <Route
+          path="/chat"
+          element={<ChatPage />}
         />
       </Route>
 
@@ -99,10 +115,13 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <AuthProvider>
-        <AppRoutes />
-      </AuthProvider>
-    </BrowserRouter>
+    <>
+      <Toaster position="top-right" />
+      <BrowserRouter>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </BrowserRouter>
+    </>
   )
 }

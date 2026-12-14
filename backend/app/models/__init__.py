@@ -10,6 +10,17 @@ from app.models.document_chunk import DocumentChunk
 from app.models.user_memory import UserMemory
 from app.models.generation_job import GenerationJob
 from app.models.document_session import DocumentSession
+from app.models.knowledge_base import KnowledgeBase
+from app.models.knowledge_chat_session import KnowledgeChatSession
+from app.models.knowledge_chat_message import KnowledgeChatMessage
+from app.models.document_analysis import DocumentAnalysis
+from app.models.generated_report import GeneratedReport
+from app.models.knowledge_entity import KnowledgeEntity
+from app.models.entity_relationship import EntityRelationship
+from app.models.document_entity_mention import DocumentEntityMention
+from app.models.document_relationship_evidence import (
+    DocumentRelationshipEvidence
+)
 
 __all__ = [
     "User",
@@ -24,4 +35,13 @@ __all__ = [
     "UserMemory",
     "GenerationJob",
     "DocumentSession",
+    "KnowledgeBase",
+    "KnowledgeChatSession",
+    "KnowledgeChatMessage",
+    "DocumentAnalysis",
+    "GeneratedReport",
+    "KnowledgeEntity",
+    "EntityRelationship",
+    "DocumentEntityMention",
+    "DocumentRelationshipEvidence",
 ]

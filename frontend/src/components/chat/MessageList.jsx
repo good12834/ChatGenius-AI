@@ -4,11 +4,15 @@ import ChatMessage from "./ChatMessage";
 export default function MessageList({
   messages,
   sending = false,
+  isSending = false,
+  isRegenerating = false,
   onRegenerate,
+  onEdit,
   onEditAndResend,
   onSaveMemory,
 }) {
   const bottomRef = useRef(null);
+  const busySending = isSending || sending;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({
@@ -20,6 +24,8 @@ export default function MessageList({
   const lastAssistantId =
     lastMessage?.role === "assistant" ? lastMessage.id : null;
 
+  const editHandler = onEdit || onEditAndResend;
+
   return (
     <div className="mx-auto w-full max-w-4xl px-4">
       {messages.map((message) => (
@@ -27,10 +33,13 @@ export default function MessageList({
           key={message.id}
           message={message}
           isLastAssistant={message.id === lastAssistantId}
-          canRegenerate={!sending && messages.length >= 2}
-          canEdit={!sending}
+          isRegenerating={isRegenerating}
+          isSending={busySending}
+          isEditingAllowed={!busySending && !isRegenerating}
+          canRegenerate={!busySending && !isRegenerating && messages.length >= 2}
+          canEdit={!busySending}
           onRegenerate={onRegenerate}
-          onEditAndResend={onEditAndResend}
+          onEdit={editHandler}
           onSaveMemory={onSaveMemory}
         />
       ))}

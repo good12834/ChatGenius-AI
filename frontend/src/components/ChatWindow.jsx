@@ -52,7 +52,7 @@ export default function ChatWindow({
             {loading && (
               <div className="flex items-center gap-3 text-sm text-violet-400">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-violet-400" />
-                ChatGenius is thinking...
+                ChatGenius AI is thinking...
               </div>
             )}
           </div>

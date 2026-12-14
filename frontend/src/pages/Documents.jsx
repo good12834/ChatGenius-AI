@@ -6,6 +6,8 @@ import {
   Trash2,
   MessageSquareText,
   Loader2,
+  Download,
+  Sparkles,
 } from "lucide-react";
 import FileUpload from "../components/chat/FileUpload";
 import ConfirmDialog from "../components/common/ConfirmDialog";
@@ -15,7 +17,9 @@ import {
   getUploads,
   deleteUpload,
   askDocument,
+  downloadUploadedFile,
 } from "../services/uploadApi";
+import { processDocument } from "../services/documentApi";
 
 function formatSize(bytes) {
   if (!bytes && bytes !== 0) return "";
@@ -28,7 +32,9 @@ export default function Documents() {
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const { uploading, uploadError, upload } = useFileUpload();
+  const { uploading, progress, uploadError, upload } = useFileUpload();
+  const [downloadingId, setDownloadingId] = useState(null);
+  const [processingId, setProcessingId] = useState(null);
 
   const [askingFile, setAskingFile] = useState(null);
   const [question, setQuestion] = useState("");
@@ -60,9 +66,32 @@ export default function Documents() {
   }, []);
 
   const handleUpload = async (file) => {
+    setError("");
     const uploaded = await upload(file);
     if (uploaded) {
       setFiles((previous) => [uploaded, ...previous]);
+    }
+  };
+
+  const handleDownload = async (file) => {
+    setError("");
+    setDownloadingId(file.id);
+    try {
+      const blob = await downloadUploadedFile(file.id);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = file.original_filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(
+        err.response?.data?.message || "Could not download this document"
+      );
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -80,6 +109,31 @@ export default function Documents() {
       }
     } catch (err) {
       setError(err.response?.data?.message || "Could not delete document");
+    }
+  };
+
+  const handleProcess = async (file) => {
+    setError("");
+    setProcessingId(file.id);
+    try {
+      const result = await processDocument(file.id);
+      const updated = result.file || {
+        ...file,
+        status: "ready",
+        chunk_count: result.chunks_created,
+      };
+      setFiles((previous) =>
+        previous.map((item) => (item.id === file.id ? updated : item))
+      );
+      if (askingFile?.id === file.id) {
+        setAskingFile(updated);
+      }
+    } catch (err) {
+      setError(
+        err.response?.data?.message || "Document processing failed"
+      );
+    } finally {
+      setProcessingId(null);
     }
   };
 
@@ -124,17 +178,25 @@ export default function Documents() {
           <h1 className="text-lg font-semibold">Documents</h1>
         </div>
 
-        <FileUpload
-          onFileSelect={handleUpload}
-          uploading={uploading}
-        />
+        <div className="flex items-center gap-3">
+          {uploading && (
+            <span className="text-xs text-blue-600 dark:text-blue-300">
+              Uploading… {progress}%
+            </span>
+          )}
+          <FileUpload
+            onFileSelect={handleUpload}
+            onError={setError}
+            uploading={uploading}
+          />
+        </div>
       </header>
 
       <main className="mx-auto w-full max-w-4xl px-4 py-6">
         <p className="mb-4 text-sm text-slate-500">
-          Upload PDF, TXT, MD, CSV, DOCX or image files, then ask questions
-          about their content. Documents attached to a chat are also used as
-          context automatically.
+          Upload PDF, DOCX, TXT or CSV files, then ask questions about their
+          content. Documents attached to a chat are also used as context
+          automatically.
         </p>
 
         {(error || uploadError) && (
@@ -166,20 +228,56 @@ export default function Documents() {
                     {file.original_filename}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {formatSize(file.size_bytes)} · {file.status} ·{" "}
-                    {file.chunk_count} chunk
+                    {formatSize(file.file_size ?? file.size_bytes)} ·{" "}
+                    {file.status} · {file.chunk_count} chunk
                     {file.chunk_count === 1 ? "" : "s"}
                   </p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => openAsk(file)}
-                  className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                  onClick={() => handleDownload(file)}
+                  disabled={downloadingId === file.id}
+                  title="Download document"
+                  aria-label={`Download ${file.original_filename}`}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-blue-500/10 hover:text-blue-600 disabled:opacity-40"
                 >
-                  <MessageSquareText size={14} />
-                  Ask
+                  {downloadingId === file.id ? (
+                    <Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <Download size={15} />
+                  )}
                 </button>
+
+                {file.status === "ready" ? (
+                  <button
+                    type="button"
+                    onClick={() => openAsk(file)}
+                    className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                  >
+                    <MessageSquareText size={14} />
+                    Ask
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleProcess(file)}
+                    disabled={
+                      processingId === file.id || file.status === "processing"
+                    }
+                    className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {processingId === file.id ||
+                    file.status === "processing" ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <Sparkles size={14} />
+                    )}
+                    {processingId === file.id || file.status === "processing"
+                      ? "Processing..."
+                      : "Process"}
+                  </button>
+                )}
 
                 <button
                   type="button"

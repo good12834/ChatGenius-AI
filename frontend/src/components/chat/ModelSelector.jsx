@@ -2,6 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Cpu } from "lucide-react";
 import api from "../../services/api";
 
+const UNIFIED_MODELS = [
+  { model_key: "auto", name: "Auto (ChatGenius)" },
+  { model_key: "local", name: "Local (Ollama)" },
+  { model_key: "cloud", name: "Cloud (Gemini)" },
+  { model_key: "web", name: "Web Search" },
+  { model_key: "research", name: "Deep Research" },
+];
+
 export default function ModelSelector({ selectedModel, onModelChange }) {
   const [models, setModels] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -25,11 +33,12 @@ export default function ModelSelector({ selectedModel, onModelChange }) {
 
         setModels(available);
 
+        const choices = [...UNIFIED_MODELS, ...available];
         if (
-          available.length &&
-          !available.some((model) => model.model_key === selectedRef.current)
+          choices.length &&
+          !choices.some((model) => model.model_key === selectedRef.current)
         ) {
-          onModelChangeRef.current(available[0].model_key);
+          onModelChangeRef.current("auto");
         }
       } catch {
         if (active) {
@@ -56,16 +65,20 @@ export default function ModelSelector({ selectedModel, onModelChange }) {
       <select
         value={selectedModel}
         onChange={(event) => onModelChange(event.target.value)}
-        disabled={loading || models.length === 0}
-        aria-label="Select AI model"
-        className="max-w-48 cursor-pointer bg-transparent text-sm font-medium text-slate-900 outline-none dark:text-white"
+        aria-label="Select AI mode or model"
+        className="max-w-52 cursor-pointer bg-transparent text-sm font-medium text-slate-900 outline-none dark:text-white"
       >
         {loading && <option className="bg-slate-900">Loading models...</option>}
-        {!loading && models.length === 0 && (
-          <option value="" className="bg-slate-900">
-            No models available
+
+        {UNIFIED_MODELS.map((model) => (
+          <option
+            key={model.model_key}
+            value={model.model_key}
+            className="bg-white text-slate-900 dark:bg-slate-900 dark:text-white"
+          >
+            {model.name}
           </option>
-        )}
+        ))}
 
         {models.map((model) => (
           <option

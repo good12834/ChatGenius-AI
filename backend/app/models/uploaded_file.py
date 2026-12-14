@@ -21,9 +21,17 @@ class UploadedFile(db.Model):
         nullable=True
     )
 
+    knowledge_base_id = db.Column(
+        db.Integer,
+        db.ForeignKey("knowledge_bases.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+
     original_filename = db.Column(db.String(255), nullable=False)
-    stored_filename = db.Column(db.String(255), nullable=False)
+    stored_filename = db.Column(db.String(255), nullable=False, unique=True)
     mime_type = db.Column(db.String(100), nullable=True)
+    file_extension = db.Column(db.String(10), nullable=False)
     size_bytes = db.Column(db.BigInteger, nullable=False)
 
     storage_path = db.Column(db.String(500), nullable=False)
@@ -47,8 +55,13 @@ class UploadedFile(db.Model):
             "id": self.id,
             "user_id": self.user_id,
             "conversation_id": self.conversation_id,
+            "knowledge_base_id": self.knowledge_base_id,
             "original_filename": self.original_filename,
             "mime_type": self.mime_type,
+            "file_extension": self.file_extension,
+            # ``file_size`` follows the Phase 7.4 API contract; ``size_bytes``
+            # is kept for older clients.
+            "file_size": self.size_bytes,
             "size_bytes": self.size_bytes,
             "status": self.status,
             "chunk_count": len(self.chunks) if self.chunks is not None else 0,

@@ -1,15 +1,21 @@
-from flask import Blueprint, request, jsonify
+import logging
+import os
+
+from flask import Blueprint, request, jsonify, send_file
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from extensions import db
 from app.models import User, Conversation, UploadedFile, DocumentSession
 from app.services.document_service import save_uploaded_file, remove_stored_file
+from app.services.file_service import is_path_inside_upload_root
 
 uploads_bp = Blueprint(
     "uploads",
     __name__,
     url_prefix="/api/uploads"
 )
+
+logger = logging.getLogger(__name__)
 
 
 def get_current_user():
@@ -21,15 +27,19 @@ def get_current_user():
     return db.session.get(User, user_id)
 
 
+def _unauthorized():
+    return jsonify({
+        "success": False,
+        "message": "User not found or inactive"
+    }), 401
+
+
 @uploads_bp.route("", methods=["POST"])
 @jwt_required()
 def upload_file():
     user = get_current_user()
     if not user or not user.is_active:
-        return jsonify({
-            "success": False,
-            "message": "User not found or inactive"
-        }), 401
+        return _unauthorized()
 
     if "file" not in request.files:
         return jsonify({
@@ -44,10 +54,10 @@ def upload_file():
     if conversation_id_raw:
         try:
             conversation_id = int(conversation_id_raw)
-        except ValueError:
+        except (TypeError, ValueError):
             return jsonify({
                 "success": False,
-                "message": "Invalid conversation_id"
+                "message": "Invalid conversation ID"
             }), 400
 
         conversation = Conversation.query.filter_by(
@@ -71,6 +81,12 @@ def upload_file():
             "success": False,
             "message": str(err)
         }), 400
+    except Exception:
+        logger.exception("Unexpected error while saving an upload")
+        return jsonify({
+            "success": False,
+            "message": "The file could not be uploaded"
+        }), 500
 
     if conversation_id:
         existing_link = DocumentSession.query.filter_by(
@@ -88,6 +104,7 @@ def upload_file():
 
     return jsonify({
         "success": True,
+        "message": "File uploaded successfully",
         "file": uploaded.to_dict()
     }), 201
 
@@ -97,29 +114,40 @@ def upload_file():
 def list_uploads():
     user = get_current_user()
     if not user or not user.is_active:
-        return jsonify({
-            "success": False,
-            "message": "User not found or inactive"
-        }), 401
+        return _unauthorized()
 
     conversation_id = request.args.get("conversation_id")
 
     if conversation_id:
         try:
             conv_id_int = int(conversation_id)
-        except ValueError:
+        except (TypeError, ValueError):
             return jsonify({
                 "success": False,
-                "message": "Invalid conversation_id"
+                "message": "Invalid conversation ID"
             }), 400
 
-        sessions = DocumentSession.query.filter_by(conversation_id=conv_id_int).all()
-        file_ids = [s.uploaded_file_id for s in sessions]
+        conversation = Conversation.query.filter_by(
+            id=conv_id_int,
+            user_id=user.id
+        ).first()
+        if not conversation:
+            return jsonify({
+                "success": False,
+                "message": "Conversation not found"
+            }), 404
+
+        file_ids = [
+            link.uploaded_file_id
+            for link in DocumentSession.query.filter_by(
+                conversation_id=conv_id_int
+            ).all()
+        ]
         files = (
             UploadedFile.query
             .filter(
                 UploadedFile.user_id == user.id,
-                UploadedFile.id.in_(file_ids) if file_ids else False,
+                UploadedFile.id.in_(file_ids),
             )
             .order_by(UploadedFile.created_at.desc())
             .all()
@@ -140,15 +168,52 @@ def list_uploads():
     }), 200
 
 
+@uploads_bp.route("/<int:file_id>/download", methods=["GET"])
+@jwt_required()
+def download_upload(file_id):
+    user = get_current_user()
+    if not user or not user.is_active:
+        return _unauthorized()
+
+    uploaded = UploadedFile.query.filter_by(
+        id=file_id,
+        user_id=user.id
+    ).first()
+
+    if not uploaded:
+        return jsonify({
+            "success": False,
+            "message": "File not found"
+        }), 404
+
+    # Never serve a path that escaped the configured private directory.
+    if not is_path_inside_upload_root(uploaded.storage_path):
+        logger.warning("Blocked download outside upload root: %s", file_id)
+        return jsonify({
+            "success": False,
+            "message": "File not found"
+        }), 404
+
+    if not os.path.isfile(uploaded.storage_path):
+        return jsonify({
+            "success": False,
+            "message": "File is no longer available"
+        }), 404
+
+    return send_file(
+        uploaded.storage_path,
+        mimetype=uploaded.mime_type or "application/octet-stream",
+        as_attachment=True,
+        download_name=uploaded.original_filename,
+    )
+
+
 @uploads_bp.route("/<int:file_id>", methods=["DELETE"])
 @jwt_required()
 def delete_upload(file_id):
     user = get_current_user()
     if not user or not user.is_active:
-        return jsonify({
-            "success": False,
-            "message": "User not found or inactive"
-        }), 401
+        return _unauthorized()
 
     uploaded = UploadedFile.query.filter_by(
         id=file_id,
@@ -162,8 +227,21 @@ def delete_upload(file_id):
         }), 404
 
     storage_path = uploaded.storage_path
-    db.session.delete(uploaded)
-    db.session.commit()
+    if not is_path_inside_upload_root(storage_path):
+        storage_path = None
+
+    try:
+        db.session.delete(uploaded)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception("Could not delete upload record %s", file_id)
+        return jsonify({
+            "success": False,
+            "message": "The file could not be deleted"
+        }), 500
+
+    # Only remove files that live inside the private upload directory.
     remove_stored_file(storage_path)
 
     return jsonify({

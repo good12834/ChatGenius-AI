@@ -13,18 +13,6 @@ conversations_bp = Blueprint(
 )
 
 
-@conversations_bp.before_app_request
-def normalize_path():
-    # Strip trailing whitespace from request.path
-    # This runs BEFORE route matching, so routes will match correctly
-    # Flask decodes %20 to space BEFORE route matching, so we need to normalize
-    if request.path != "/api" and request.path.rstrip().endswith(" "):
-        # Normalize by stripping trailing whitespace
-        request.path = request.path.rstrip(" /")
-        if request.full_path:
-            request.full_path = request.full_path.rstrip(" /")
-
-
 def get_current_user():
     try:
         user_id = int(get_jwt_identity())

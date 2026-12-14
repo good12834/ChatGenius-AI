@@ -2,7 +2,15 @@ import api from "./api";
 
 const API_URL = api.defaults.baseURL;
 
-async function readSseStream({ url, body, onStart, onToken, onStopped, signal }) {
+async function readSseStream({
+  url,
+  body,
+  onStart,
+  onToken,
+  onStopped,
+  onCancelled,
+  signal,
+}) {
   const token = localStorage.getItem("access_token");
 
   const response = await fetch(url, {
@@ -53,6 +61,11 @@ async function readSseStream({ url, body, onStart, onToken, onStopped, signal })
 
     if (eventName === "token") {
       onToken?.(data.content || "");
+    }
+
+    if (eventName === "cancelled") {
+      stoppedResult = data;
+      onCancelled?.(data.partial_content || "");
     }
 
     if (eventName === "stopped") {
@@ -114,6 +127,7 @@ export async function streamChat({
   onStart,
   onToken,
   onStopped,
+  onCancelled,
   signal,
 }) {
   return readSseStream({
@@ -127,6 +141,34 @@ export async function streamChat({
     onStart,
     onToken,
     onStopped,
+    onCancelled,
+    signal,
+  });
+}
+
+export async function streamUnifiedChat({
+  conversationId,
+  message,
+  model,
+  fileIds,
+  onStart,
+  onToken,
+  onStopped,
+  onCancelled,
+  signal,
+}) {
+  return readSseStream({
+    url: `${API_URL}/chat`,
+    body: {
+      conversation_id: conversationId,
+      message,
+      model,
+      file_ids: fileIds,
+    },
+    onStart,
+    onToken,
+    onStopped,
+    onCancelled,
     signal,
   });
 }
@@ -137,6 +179,7 @@ export async function regenerateChat({
   onStart,
   onToken,
   onStopped,
+  onCancelled,
   signal,
 }) {
   return readSseStream({
@@ -148,14 +191,63 @@ export async function regenerateChat({
     onStart,
     onToken,
     onStopped,
+    onCancelled,
     signal,
   });
 }
 
-export async function editChatMessage(messageId, content) {
+// Phase 7.1 spec-shaped wrapper around the streaming regenerate call.
+// The web UI streams tokens via regenerateChat above; this returns the
+// documented JSON shape ({ success, assistant_message, model,
+// response_time_ms }) so callers can replace the old message by ID.
+export async function regenerateChatResponse({
+  conversationId,
+  model,
+  onStart,
+  onToken,
+  onStopped,
+  onCancelled,
+  signal,
+} = {}) {
+  const result = await regenerateChat({
+    conversationId,
+    model,
+    onStart,
+    onToken,
+    onStopped,
+    onCancelled,
+    signal,
+  });
+
+  if (result?.stopped) {
+    return {
+      success: true,
+      stopped: true,
+      assistant_message: null,
+      partial_content: result.partial_content || "",
+      job_id: result.job_id || null,
+    };
+  }
+
+  return {
+    success: true,
+    message: "Response regenerated successfully",
+    assistant_message: result,
+    model: result?.model_name || model || null,
+    response_time_ms: result?.response_time_ms ?? null,
+  };
+}
+
+export async function editAndResendMessage({
+  messageId,
+  content,
+  model,
+}) {
   const response = await api.patch(`/chat/messages/${messageId}`, {
     content,
+    model,
   });
+
   return response.data;
 }
 

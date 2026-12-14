@@ -1,45 +1,23 @@
 import csv
-import io
+import logging
 import os
 import uuid
-import xml.etree.ElementTree as ET
-import zipfile
 
+from docx import Document
 from PIL import Image
 from pypdf import PdfReader
-from werkzeug.utils import secure_filename
+from flask import current_app
 
 from extensions import db
-from app.models import DocumentChunk, UploadedFile
-
-ALLOWED_EXTENSIONS = {
-    "pdf",
-    "txt",
-    "md",
-    "csv",
-    "docx",
-    "png",
-    "jpg",
-    "jpeg",
-    "webp",
-}
-
-IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
-MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
-
-UPLOAD_ROOT = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "uploads")
+from app.models import UploadedFile
+from app.services.file_service import (
+    is_path_inside_upload_root,
+    validate_uploaded_file,
 )
 
+IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
 
-def get_extension(filename):
-    if not filename or "." not in filename:
-        return ""
-    return filename.rsplit(".", 1)[1].lower()
-
-
-def is_allowed_file(filename):
-    return get_extension(filename) in ALLOWED_EXTENSIONS
+logger = logging.getLogger(__name__)
 
 
 def chunk_text(text, chunk_size=800, overlap=150):
@@ -70,123 +48,141 @@ def chunk_text(text, chunk_size=800, overlap=150):
     return chunks
 
 
-def _extract_docx_text(file_path):
-    """Extract paragraph text from a .docx archive without external dependencies."""
-    paragraphs = []
-    with zipfile.ZipFile(file_path) as archive:
-        if "word/document.xml" not in archive.namelist():
-            return ""
-        xml_bytes = archive.read("word/document.xml")
+# The Phase 7.5 service name.
+split_text = chunk_text
 
-    root = ET.fromstring(xml_bytes)
-    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-    for para in root.findall(".//w:p", ns):
-        texts = [node.text for node in para.findall(".//w:t", ns) if node.text]
-        if texts:
-            paragraphs.append("".join(texts))
-    return "\n".join(paragraphs)
+
+def _extract_docx_text(file_path):
+    """Extract paragraphs and table rows from a DOCX document."""
+    document = Document(file_path)
+    parts = [
+        paragraph.text.strip()
+        for paragraph in document.paragraphs
+        if paragraph.text.strip()
+    ]
+
+    for table in document.tables:
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+            if cells:
+                parts.append(" | ".join(cells))
+
+    return "\n".join(parts)
+
+
+def extract_document_text(file_path, extension):
+    """Extract text from a document, preserving page numbers when available.
+
+    Returns a list of ``{"page_number": int | None, "text": str}`` entries.
+    """
+    extension = (extension or "").lower()
+    if extension and not extension.startswith("."):
+        extension = f".{extension}"
+
+    pages = []
+
+    if extension == ".pdf":
+        reader = PdfReader(file_path)
+        if reader.is_encrypted:
+            raise ValueError("Encrypted PDFs are not supported.")
+
+        for page_number, page in enumerate(reader.pages, start=1):
+            text = (page.extract_text() or "").strip()
+            if text:
+                pages.append({"page_number": page_number, "text": text})
+
+    elif extension == ".docx":
+        text = _extract_docx_text(file_path).strip()
+        if text:
+            pages.append({"page_number": None, "text": text})
+
+    elif extension in {".txt", ".md"}:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read().strip()
+        if text:
+            pages.append({"page_number": None, "text": text})
+
+    elif extension == ".csv":
+        rows = []
+        with open(
+            file_path, "r", encoding="utf-8", errors="replace", newline=""
+        ) as handle:
+            reader = csv.reader(handle)
+            for row in reader:
+                cells = [cell.strip() for cell in row if cell.strip()]
+                if cells:
+                    rows.append(" | ".join(cells))
+        if rows:
+            pages.append({"page_number": None, "text": "\n".join(rows)})
+
+    elif extension.lstrip(".") in IMAGE_EXTENSIONS:
+        with Image.open(file_path) as image:
+            width, height = image.size
+            image_format = image.format or extension.lstrip(".").upper()
+        pages.append({
+            "page_number": None,
+            "text": (
+                f"Image attachment ({image_format}, "
+                f"{width}x{height} pixels)."
+            ),
+        })
+
+    return pages
 
 
 def extract_text_from_file(file_path, ext):
-    """Extract searchable text from supported document and image files."""
-    if ext in {"txt", "md"}:
-        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-            return f.read()
-
-    if ext == "csv":
-        rows = []
-        with open(file_path, "r", encoding="utf-8", errors="replace", newline="") as f:
-            reader = csv.reader(f)
-            for row in reader:
-                if any(cell.strip() for cell in row):
-                    rows.append(" | ".join(cell.strip() for cell in row))
-        return "\n".join(rows)
-
-    if ext == "pdf":
-        reader = PdfReader(file_path)
-        pages = []
-        for idx, page in enumerate(reader.pages, start=1):
-            page_text = (page.extract_text() or "").strip()
-            if page_text:
-                pages.append(f"[Page {idx}] {page_text}")
-        return "\n\n".join(pages)
-
-    if ext == "docx":
-        return _extract_docx_text(file_path)
-
-    if ext in IMAGE_EXTENSIONS:
-        with Image.open(file_path) as img:
-            width, height = img.size
-            fmt = img.format or ext.upper()
-        return f"Image attachment ({fmt}, {width}x{height} pixels)."
-
-    return ""
+    """Backward-compatible helper returning all extracted text as one string."""
+    pages = extract_document_text(file_path, ext)
+    return "\n\n".join(page["text"] for page in pages)
 
 
 def save_uploaded_file(file_storage, user_id, conversation_id=None):
-    """Validate, store, extract, and chunk an uploaded file."""
-    original_name = secure_filename(file_storage.filename or "")
-    if not original_name or not is_allowed_file(original_name):
-        raise ValueError(
-            "Unsupported file type. Allowed: PDF, TXT, MD, CSV, DOCX, PNG, JPG, JPEG, WEBP."
-        )
+    """Validate and store an uploaded file.
 
-    raw_bytes = file_storage.read()
-    size_bytes = len(raw_bytes)
+    Text extraction, chunking and embedding happen in the processing step so
+    that an upload stays fast and can be retried safely.
+    """
+    validated = validate_uploaded_file(file_storage)
 
-    if size_bytes == 0:
-        raise ValueError("Uploaded file is empty.")
+    extension = validated["extension"]
+    upload_root = current_app.config["UPLOAD_FOLDER"]
 
-    if size_bytes > MAX_FILE_SIZE_BYTES:
-        raise ValueError("File exceeds the 10 MB size limit.")
-
-    ext = get_extension(original_name)
-    if ext in IMAGE_EXTENSIONS:
-        try:
-            with Image.open(io.BytesIO(raw_bytes)) as img:
-                img.verify()
-        except Exception as exc:
-            raise ValueError("Uploaded image file is invalid or corrupted.") from exc
-
-    user_dir = os.path.join(UPLOAD_ROOT, f"user_{user_id}")
+    # Store files under a per-user private directory outside the web root.
+    user_dir = os.path.join(upload_root, str(user_id))
     os.makedirs(user_dir, exist_ok=True)
 
-    stored_filename = f"{uuid.uuid4().hex}_{original_name}"
+    stored_filename = f"{uuid.uuid4().hex}{extension}"
     storage_path = os.path.join(user_dir, stored_filename)
 
-    with open(storage_path, "wb") as out_file:
-        out_file.write(raw_bytes)
+    if not is_path_inside_upload_root(storage_path):
+        raise ValueError("Invalid upload destination")
+
+    try:
+        with open(storage_path, "xb") as out_file:
+            out_file.write(validated["content"])
+    except OSError as exc:
+        raise ValueError("The uploaded file could not be saved") from exc
 
     uploaded = UploadedFile(
         user_id=user_id,
         conversation_id=conversation_id,
-        original_filename=original_name,
+        original_filename=validated["safe_name"],
         stored_filename=stored_filename,
-        mime_type=file_storage.mimetype or "application/octet-stream",
-        size_bytes=size_bytes,
+        mime_type=validated["mime_type"],
+        file_extension=extension,
+        size_bytes=validated["size"],
         storage_path=storage_path,
-        status="processing",
+        status="uploaded",
     )
-    db.session.add(uploaded)
-    db.session.flush()
 
     try:
-        extracted = extract_text_from_file(storage_path, ext)
-        pieces = chunk_text(extracted)
-        for index, piece in enumerate(pieces):
-            db.session.add(
-                DocumentChunk(
-                    uploaded_file_id=uploaded.id,
-                    chunk_index=index,
-                    content=piece,
-                    token_estimate=max(1, len(piece) // 4),
-                )
-            )
-        uploaded.status = "image" if ext in IMAGE_EXTENSIONS else "processed"
+        db.session.add(uploaded)
+        db.session.commit()
     except Exception:
-        uploaded.status = "failed"
+        db.session.rollback()
+        remove_stored_file(storage_path)
+        raise
 
-    db.session.commit()
     return uploaded
 
 
