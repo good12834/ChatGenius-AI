@@ -11,6 +11,7 @@ import os
 import zipfile
 
 from flask import current_app
+from PIL import Image, UnidentifiedImageError
 from werkzeug.utils import secure_filename
 
 MIME_TYPES = {
@@ -21,7 +22,13 @@ MIME_TYPES = {
     ),
     ".txt": "text/plain",
     ".csv": "text/csv",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
 }
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
 _DOCX_REQUIRED_ENTRIES = {"[Content_Types].xml", "word/document.xml"}
 
@@ -103,6 +110,27 @@ def _looks_like_csv(content):
     return any(any(cell.strip() for cell in row) for row in rows)
 
 
+def _looks_like_image(content, extension):
+    """Verify image magic bytes and structure with Pillow."""
+    expected_formats = {
+        ".png": {"PNG"},
+        ".jpg": {"JPEG"},
+        ".jpeg": {"JPEG"},
+        ".webp": {"WEBP"},
+    }
+    allowed_formats = expected_formats.get(extension)
+    if not allowed_formats:
+        return False
+
+    try:
+        with Image.open(io.BytesIO(content)) as img:
+            img_format = (img.format or "").upper()
+            img.verify()
+        return img_format in allowed_formats
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+        return False
+
+
 def validate_uploaded_file(file_storage):
     """Validate an uploaded ``FileStorage`` and return its safe metadata.
 
@@ -119,7 +147,9 @@ def validate_uploaded_file(file_storage):
     extension = get_extension(safe_name)
     allowed = current_app.config["ALLOWED_UPLOAD_EXTENSIONS"]
     if extension not in allowed:
-        raise ValueError("Only PDF, DOCX, TXT and CSV files are allowed")
+        raise ValueError(
+            "Only PDF, DOCX, TXT, CSV, PNG, JPG, JPEG and WEBP files are allowed"
+        )
 
     max_size = current_app.config["MAX_CONTENT_LENGTH"]
 
@@ -153,6 +183,9 @@ def validate_uploaded_file(file_storage):
 
     if extension == ".csv" and not _looks_like_csv(content):
         raise ValueError("The uploaded file is not a valid CSV file")
+
+    if extension in IMAGE_EXTENSIONS and not _looks_like_image(content, extension):
+        raise ValueError("The uploaded file is not a valid image")
 
     return {
         "original_name": file_storage.filename.strip(),

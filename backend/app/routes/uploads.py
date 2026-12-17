@@ -4,7 +4,7 @@ import os
 from flask import Blueprint, request, jsonify, send_file
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from extensions import db
+from app.extensions import db
 from app.models import User, Conversation, UploadedFile, DocumentSession
 from app.services.document_service import save_uploaded_file, remove_stored_file
 from app.services.file_service import is_path_inside_upload_root

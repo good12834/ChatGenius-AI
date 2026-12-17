@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Copy, Check, RotateCcw, Pencil, BookmarkPlus } from "lucide-react";
+import { Copy, Check, RotateCcw, Pencil, BookmarkPlus, ExternalLink } from "lucide-react";
 import AudioPlayer from "./AudioPlayer";
 
 export default function MessageActions({
@@ -62,6 +62,7 @@ export default function MessageActions({
               {isRegenerating ? "Regenerating..." : "Regenerate"}
             </button>
           )}
+
         </>
       ) : (
         <>
@@ -87,6 +88,7 @@ export default function MessageActions({
               {savedMemory ? "Saved" : "Remember"}
             </button>
           )}
+
         </>
       )}
     </div>

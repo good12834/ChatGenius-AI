@@ -41,7 +41,7 @@ export default function FileUpload({
       <input
         ref={inputRef}
         type="file"
-        accept=".pdf,.docx,.txt,.csv"
+        accept=".pdf,.docx,.txt,.csv,.png,.jpg,.jpeg,.webp"
         className="hidden"
         onChange={handleChange}
       />
@@ -55,7 +55,7 @@ export default function FileUpload({
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        title="Attach a PDF, DOCX, TXT or CSV file"
+        title="Attach a PDF, DOCX, TXT, CSV or image file"
         aria-label="Attach document"
         className={`rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 dark:hover:bg-slate-800 dark:hover:text-white ${
           dragging

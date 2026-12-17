@@ -3,7 +3,7 @@ import logging
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from extensions import db
+from app.extensions import db
 from app.models import User, UploadedFile
 from app.services.document_processing_service import (
     process_uploaded_document

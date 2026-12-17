@@ -3,7 +3,7 @@ import logging
 from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from extensions import db
+from app.extensions import db
 from app.models import User
 from app.services.news_fallback_service import NewsFallbackService
 from app.services.research_service import ResearchService

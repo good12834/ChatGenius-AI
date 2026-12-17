@@ -46,3 +46,8 @@ export async function deleteConversation(id) {
   const response = await api.delete(`/conversations/${id}`);
   return response.data;
 }
+
+export async function updateConversation(id, updates) {
+  const response = await api.patch(`/conversations/${id}`, updates);
+  return response.data.conversation;
+}

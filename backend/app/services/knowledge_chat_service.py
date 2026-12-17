@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from extensions import db
+from app.extensions import db
 from app.models import KnowledgeChatMessage, UploadedFile
 
 # Keep source previews short: they are citations, not the full context.

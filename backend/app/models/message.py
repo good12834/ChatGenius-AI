@@ -1,7 +1,7 @@
 
 from datetime import datetime, timezone
 
-from extensions import db
+from app.extensions import db
 
 
 class Message(db.Model):
@@ -24,6 +24,11 @@ class Message(db.Model):
     input_tokens = db.Column(db.Integer, nullable=True)
     output_tokens = db.Column(db.Integer, nullable=True)
     response_time_ms = db.Column(db.Integer, nullable=True)
+
+    # Structured record of the AI tool calls that produced this assistant
+    # message (name, arguments, execution id/status per call). Kept as JSON so
+    # the chat UI can render per-tool running/completed/failed states.
+    tool_calls = db.Column(db.JSON, nullable=True)
 
     # "completed" for normal answers, "interrupted" for partial answers that
     # were stopped by the user before the model finished.
@@ -62,6 +67,7 @@ class Message(db.Model):
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "response_time_ms": self.response_time_ms,
+            "tool_calls": self.tool_calls,
             "generation_status": self.generation_status,
             "created_at": self.created_at.isoformat()
         }

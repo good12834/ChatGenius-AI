@@ -4,6 +4,7 @@ import ChatMessage from "./ChatMessage";
 import ChatInput from "./ChatInput";
 import SourceList from "./SourceList";
 import TypingIndicator from "./TypingIndicator";
+import ConversationMemoryToggle from "./ConversationMemoryToggle";
 
 export default function ChatWindow({
   messages,
@@ -14,6 +15,9 @@ export default function ChatWindow({
   mode,
   onModeChange,
   onOpenSidebar,
+  conversationId,
+  memoryEnabled,
+  onToggleMemory,
 }) {
   const bottomRef = useRef(null);
 
@@ -58,7 +62,16 @@ export default function ChatWindow({
           <option value="cloud">Cloud AI</option>
           <option value="web">Web Search</option>
           <option value="research">Deep Research</option>
+          <option value="agent">Agent (Tools)</option>
         </select>
+
+        {conversationId && memoryEnabled !== null && (
+          <ConversationMemoryToggle
+            conversationId={conversationId}
+            enabled={memoryEnabled}
+            onChange={onToggleMemory}
+          />
+        )}
       </header>
 
       <section className="flex-1 overflow-y-auto">

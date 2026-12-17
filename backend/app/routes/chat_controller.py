@@ -2,10 +2,17 @@ import json
 import logging
 import re
 
-from flask import Blueprint, Response, jsonify, request, stream_with_context
+from flask import (
+    Blueprint,
+    Response,
+    current_app,
+    jsonify,
+    request,
+    stream_with_context,
+)
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from extensions import db
+from app.extensions import db
 from app.models import User
 from app.services.chat_orchestrator import ChatOrchestrator
 
@@ -15,7 +22,7 @@ unified_chat_bp = Blueprint(
     url_prefix="/api/chat",
 )
 
-SUPPORTED_MODES = ("auto", "local", "cloud", "web", "research")
+SUPPORTED_MODES = ("auto", "local", "cloud", "web", "research", "agent")
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +61,8 @@ def _validate(data):
         mode = explicit_mode.strip().lower()
         if mode not in SUPPORTED_MODES and mode not in ("ollama", "gemini"):
             return None, (
-                "Invalid mode. Use 'auto', 'local', 'cloud', 'web', or 'research'."
+                "Invalid mode. Use 'auto', 'local', 'cloud', 'web', "
+                "'research', or 'agent'."
             )
     else:
         raw_model = data.get("requested_model")
@@ -158,6 +166,82 @@ def unified_chat():
         return jsonify({"success": False, "message": str(error)}), 400
     except Exception:
         logger.exception("Unified chat stream initialization failed")
+        return jsonify({
+            "success": False,
+            "message": (
+                "The AI provider could not answer. Check that Ollama is "
+                "running and the Gemini API key is configured."
+            )
+        }), 503
+
+    return _sse_stream(events)
+
+
+@unified_chat_bp.route("/agent", methods=["POST"])
+@unified_chat_bp.route("/agent/chat", methods=["POST"])
+@jwt_required()
+def agent_chat():
+    """Dedicated Agent Core endpoint (streaming SSE by default)."""
+    from app.agents.orchestrator import AgentOrchestrator
+
+    user = _current_user()
+    if not user or not user.is_active:
+        return jsonify({
+            "success": False,
+            "message": "User not found or inactive"
+        }), 401
+
+    data = request.get_json(silent=True) or {}
+    values, error = _validate(data)
+    if error:
+        return jsonify({"success": False, "message": error}), 400
+
+    orchestrator = AgentOrchestrator(
+        use_model_planner=bool(
+            current_app.config.get("AGENT_MODEL_PLANNING", False)
+        )
+    )
+    if data.get("stream") is False:
+        try:
+            payload = orchestrator.run(
+                user=user,
+                conversation_id=values["conversation_id"],
+                message=values["message"],
+                requested_model="agent",
+                file_ids=values["file_ids"],
+            )
+            return jsonify(payload), 200
+        except LookupError as error:
+            return jsonify({"success": False, "message": str(error)}), 404
+        except ValueError as error:
+            return jsonify({"success": False, "message": str(error)}), 400
+        except RuntimeError as error:
+            logger.exception("Agent chat request failed")
+            return jsonify({"success": False, "message": str(error)}), 503
+        except Exception:
+            logger.exception("Agent chat request failed")
+            return jsonify({
+                "success": False,
+                "message": (
+                    "The AI provider could not answer. Check that Ollama is "
+                    "running and the Gemini API key is configured."
+                )
+            }), 503
+
+    try:
+        events = orchestrator.stream(
+            user=user,
+            conversation_id=values["conversation_id"],
+            message=values["message"],
+            requested_model="agent",
+            file_ids=values["file_ids"],
+        )
+    except LookupError as error:
+        return jsonify({"success": False, "message": str(error)}), 404
+    except ValueError as error:
+        return jsonify({"success": False, "message": str(error)}), 400
+    except Exception:
+        logger.exception("Agent chat stream initialization failed")
         return jsonify({
             "success": False,
             "message": (

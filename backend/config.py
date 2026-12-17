@@ -17,10 +17,26 @@ class Config:
 
     # Private upload storage. Never place this inside a public web root.
     UPLOAD_FOLDER = os.path.abspath(
-        os.getenv("UPLOAD_FOLDER") or os.path.join(BASE_DIR, "private_uploads")
+        os.getenv("UPLOAD_FOLDER")
+        or os.getenv("PRIVATE_UPLOAD_FOLDER")
+        or os.path.join(BASE_DIR, "private_uploads")
     )
-    MAX_CONTENT_LENGTH = int(os.getenv("MAX_UPLOAD_BYTES", 10 * 1024 * 1024))
-    ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".docx", ".txt", ".csv"}
+    MAX_CONTENT_LENGTH = int(
+        os.getenv(
+            "MAX_UPLOAD_BYTES",
+            int(os.getenv("MAX_UPLOAD_SIZE_MB", "10")) * 1024 * 1024,
+        )
+    )
+    ALLOWED_UPLOAD_EXTENSIONS = {
+        ".pdf",
+        ".docx",
+        ".txt",
+        ".csv",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+    }
 
     # Private PDF report storage. Never serve this folder statically.
     REPORT_FOLDER = os.path.abspath(
@@ -85,6 +101,31 @@ class Config:
     )
     RERANKER_TOP_K = int(os.getenv("RERANKER_TOP_K", "8"))
 
+    # Agent Core: when enabled, requests that have no deterministic
+    # tool plan may ask the active model for a validated JSON task plan
+    # before falling back to model-driven function calling.
+    AGENT_MODEL_PLANNING = (
+        os.getenv("AGENT_MODEL_PLANNING", "false").lower() == "true"
+    )
+    # Autonomous Decision Engine policy flags.
+    AGENT_TOOL_AUTONOMY_ENABLED = (
+        os.getenv("AGENT_TOOL_AUTONOMY_ENABLED", "true").lower() == "true"
+    )
+    AGENT_ALLOW_WEB = (
+        os.getenv("AGENT_ALLOW_WEB", "true").lower() == "true"
+    )
+    AGENT_ALLOW_RESEARCH = (
+        os.getenv("AGENT_ALLOW_RESEARCH", "true").lower() == "true"
+    )
+    AGENT_CLARIFICATION_ENABLED = (
+        os.getenv("AGENT_CLARIFICATION_ENABLED", "false").lower() == "true"
+    )
+    AGENT_FALLBACK_AFTER_TOOL_FAILURE = (
+        os.getenv("AGENT_FALLBACK_AFTER_TOOL_FAILURE", "false").lower()
+        == "true"
+    )
+    AGENT_MAX_TOOL_STEPS = int(os.getenv("AGENT_MAX_TOOL_STEPS", "5"))
+
     # Gemini (online AI provider). Disabled unless explicitly enabled and
     # an API key is configured.
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -143,3 +184,33 @@ class Config:
         os.getenv("AI_FALLBACK_ENABLED", "true").lower() == "true"
     )
     AI_REQUEST_TIMEOUT = int(os.getenv("AI_REQUEST_TIMEOUT", "240"))
+
+    # Phase 7.10.7 — Advanced File Intelligence & Multimodal AI
+    FILE_INTELLIGENCE_ENABLED = (
+        os.getenv("FILE_INTELLIGENCE_ENABLED", "true").lower() == "true"
+    )
+    DOCUMENT_CHUNK_SIZE = int(os.getenv("DOCUMENT_CHUNK_SIZE", "1000"))
+    DOCUMENT_CHUNK_OVERLAP = int(os.getenv("DOCUMENT_CHUNK_OVERLAP", "150"))
+    DOCUMENT_MAX_CHUNKS = int(os.getenv("DOCUMENT_MAX_CHUNKS", "500"))
+    OCR_ENABLED = os.getenv("OCR_ENABLED", "true").lower() == "true"
+    TESSERACT_CMD = os.getenv("TESSERACT_CMD") or None
+    POPPLER_PATH = os.getenv("POPPLER_PATH") or None
+    OLLAMA_BASE_URL = (
+        os.getenv("OLLAMA_BASE_URL")
+        or os.getenv("OLLAMA_HOST")
+        or "http://localhost:11434"
+    )
+    OLLAMA_EMBEDDING_MODEL = os.getenv(
+        "OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"
+    )
+    OLLAMA_VISION_ENABLED = (
+        os.getenv("OLLAMA_VISION_ENABLED", "true").lower() == "true"
+    )
+    OLLAMA_VISION_MODEL = (
+        os.getenv("OLLAMA_VISION_MODEL")
+        or os.getenv("OLLAMA_DEFAULT_IMAGE_MODEL")
+        or "llava"
+    )
+    MAX_IMAGE_VISION_BYTES = int(
+        os.getenv("MAX_IMAGE_VISION_BYTES", 10 * 1024 * 1024)
+    )

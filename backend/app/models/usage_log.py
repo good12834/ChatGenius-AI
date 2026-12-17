@@ -1,7 +1,7 @@
 
 from datetime import datetime, timezone
 
-from extensions import db
+from app.extensions import db
 
 
 class UsageLog(db.Model):

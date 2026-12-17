@@ -12,6 +12,7 @@ import {
 import FileUpload from "../components/chat/FileUpload";
 import ConfirmDialog from "../components/common/ConfirmDialog";
 import LoadingSpinner from "../components/common/LoadingSpinner";
+import DocumentPanel from "../components/documents/DocumentPanel";
 import useFileUpload from "../hooks/useFileUpload";
 import {
   getUploads,
@@ -194,9 +195,9 @@ export default function Documents() {
 
       <main className="mx-auto w-full max-w-4xl px-4 py-6">
         <p className="mb-4 text-sm text-slate-500">
-          Upload PDF, DOCX, TXT or CSV files, then ask questions about their
-          content. Documents attached to a chat are also used as context
-          automatically.
+          Upload PDF, DOCX, TXT, CSV or image files (PNG, JPG, WEBP), then ask
+          questions about their content. Documents attached to a chat are also
+          used as context automatically.
         </p>
 
         {(error || uploadError) && (
@@ -343,6 +344,8 @@ export default function Documents() {
             )}
           </section>
         )}
+
+        <DocumentPanel files={files} />
       </main>
 
       <ConfirmDialog

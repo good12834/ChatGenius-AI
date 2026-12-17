@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from flask import request
 from flask_sqlalchemy import SQLAlchemy
@@ -12,6 +13,17 @@ db = SQLAlchemy()
 migrate = Migrate()
 
 jwt = JWTManager()
+
+# Directory within which file-read tool operations are confined. Resolved at
+# import time so tools can reference it without pulling in the full config.
+ALLOWED_UPLOAD_DIR = str(
+    Path(
+        os.getenv("UPLOAD_FOLDER")
+        or os.path.join(
+            os.path.abspath(os.path.dirname(__file__)), "private_uploads"
+        )
+    ).resolve()
+)
 
 
 def _is_preflight_request():

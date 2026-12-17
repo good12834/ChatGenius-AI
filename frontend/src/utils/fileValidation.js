@@ -1,6 +1,15 @@
 export const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;
 
-export const ALLOWED_UPLOAD_EXTENSIONS = [".pdf", ".docx", ".txt", ".csv"];
+export const ALLOWED_UPLOAD_EXTENSIONS = [
+  ".pdf",
+  ".docx",
+  ".txt",
+  ".csv",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+];
 
 export function validateUploadFile(file) {
   if (!file) return "No file was selected";
@@ -10,7 +19,7 @@ export function validateUploadFile(file) {
   const extension = dot === -1 ? "" : name.slice(dot).toLowerCase();
 
   if (!ALLOWED_UPLOAD_EXTENSIONS.includes(extension)) {
-    return "Only PDF, DOCX, TXT and CSV files are allowed.";
+    return "Only PDF, DOCX, TXT, CSV, PNG, JPG, JPEG and WEBP files are allowed.";
   }
 
   if (file.size > MAX_UPLOAD_SIZE) {

@@ -6,7 +6,7 @@ from werkzeug.security import (
     check_password_hash
 )
 
-from extensions import db
+from app.extensions import db
 
 
 class User(db.Model):

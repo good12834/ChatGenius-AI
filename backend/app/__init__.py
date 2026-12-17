@@ -107,6 +107,8 @@ def create_app():
     from app.routes.document_processing import document_processing_bp
     from app.routes.document_chat import document_chat_bp
     from app.routes.memory import memory_bp
+    from app.routes.settings import settings_bp
+    from app.routes.tool_routes import tool_bp
     from app.routes.voice import voice_bp
     from app.routes.knowledge_bases import knowledge_bp
     from app.routes.knowledge_chat import knowledge_chat_bp
@@ -121,11 +123,15 @@ def create_app():
         intelligence_bp as intelligent_chat_bp
     )
     from app.routes.research_routes import research_bp
+    from app.routes.file_intelligence_routes import file_intelligence_bp
+    from app.routes.attachment_routes import attachment_bp
     app.register_blueprint(uploads_bp)
     app.register_blueprint(documents_bp)
     app.register_blueprint(document_processing_bp)
     app.register_blueprint(document_chat_bp)
     app.register_blueprint(memory_bp)
+    app.register_blueprint(settings_bp)
+    app.register_blueprint(tool_bp)
     app.register_blueprint(voice_bp)
     app.register_blueprint(knowledge_bp)
     app.register_blueprint(knowledge_chat_bp)
@@ -138,6 +144,8 @@ def create_app():
     app.register_blueprint(hybrid_bp, url_prefix="/api/ai")
     app.register_blueprint(intelligent_chat_bp, url_prefix="/api/ai")
     app.register_blueprint(research_bp, url_prefix="/api/ai")
+    app.register_blueprint(file_intelligence_bp)
+    app.register_blueprint(attachment_bp)
 
     # Reject revoked JWT tokens.
     @jwt.token_in_blocklist_loader

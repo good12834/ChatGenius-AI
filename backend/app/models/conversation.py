@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from extensions import db
+from app.extensions import db
 
 
 class Conversation(db.Model):
@@ -25,6 +25,12 @@ class Conversation(db.Model):
         db.Boolean,
         nullable=False,
         default=False
+    )
+
+    memory_enabled = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=True
     )
 
     created_at = db.Column(
@@ -53,6 +59,7 @@ class Conversation(db.Model):
             "user_id": self.user_id,
             "title": self.title,
             "is_archived": self.is_archived,
+            "memory_enabled": self.memory_enabled,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }

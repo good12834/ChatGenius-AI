@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timezone
 
-from extensions import db
+from app.extensions import db
 from app.models import AIModel, Conversation, Message, UploadedFile, UsageLog, DocumentSession
 from app.services.retrieval_service import build_conversation_document_context
 
@@ -138,6 +138,7 @@ class ConversationService:
         model_name,
         elapsed_ms,
         status="success",
+        tool_calls=None,
     ):
         message = Message(
             conversation_id=conversation.id,
@@ -145,6 +146,7 @@ class ConversationService:
             content=answer,
             model_name=model_name or provider,
             response_time_ms=elapsed_ms,
+            tool_calls=tool_calls,
             generation_status=(
                 "interrupted" if status == "cancelled" else "completed"
             ),
