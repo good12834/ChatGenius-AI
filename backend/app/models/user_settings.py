@@ -1,7 +1,7 @@
 
 from datetime import datetime, timezone
 
-from extensions import db
+from app.extensions import db
 
 
 class UserSettings(db.Model):
@@ -24,6 +24,11 @@ class UserSettings(db.Model):
 
     theme = db.Column(db.String(20), default="dark", nullable=False)
     language = db.Column(db.String(10), default="en", nullable=False)
+    response_style = db.Column(
+        db.String(20),
+        default="balanced",
+        nullable=False
+    )
 
     temperature = db.Column(db.Float, default=0.7, nullable=False)
     max_tokens = db.Column(db.Integer, default=2048, nullable=False)
@@ -51,6 +56,7 @@ class UserSettings(db.Model):
             "default_model_id": self.default_model_id,
             "theme": self.theme,
             "language": self.language,
+            "response_style": self.response_style,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "stream_responses": self.stream_responses

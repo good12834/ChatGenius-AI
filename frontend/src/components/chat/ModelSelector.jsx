@@ -8,6 +8,7 @@ const UNIFIED_MODELS = [
   { model_key: "cloud", name: "Cloud (Gemini)" },
   { model_key: "web", name: "Web Search" },
   { model_key: "research", name: "Deep Research" },
+  { model_key: "agent", name: "Agent (Tools)" },
 ];
 
 export default function ModelSelector({ selectedModel, onModelChange }) {

@@ -62,6 +62,7 @@ export default function MessageActions({
               {isRegenerating ? "Regenerating..." : "Regenerate"}
             </button>
           )}
+
         </>
       ) : (
         <>
@@ -87,6 +88,7 @@ export default function MessageActions({
               {savedMemory ? "Saved" : "Remember"}
             </button>
           )}
+
         </>
       )}
     </div>

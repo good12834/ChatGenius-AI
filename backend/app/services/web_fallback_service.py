@@ -98,6 +98,11 @@ class WebFallbackService:
     """Free live web search fallback when Google Search grounding is unavailable."""
 
     @staticmethod
+    def search(query, timeout=10):
+        """Return DuckDuckGo results for a query (no API key)."""
+        return _search_duckduckgo(query, timeout=timeout)
+
+    @staticmethod
     def generate_response(prompt, research_mode=False):
         query = _extract_current_question(prompt)
         if not query:

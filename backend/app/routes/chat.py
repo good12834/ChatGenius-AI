@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from flask import Blueprint, request, jsonify, Response, stream_with_context
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from extensions import db
+from app.extensions import db
 from app.models import (
     User,
     Conversation,

@@ -16,7 +16,7 @@ import {
   editAndResendMessage,
   stopGenerationJob,
 } from "../services/chatApi";
-import { saveMemory } from "../services/memoryApi";
+import { saveMemory } from "../services/memoryService";
 
 export default function useChat() {
   const [conversations, setConversations] = useState([]);

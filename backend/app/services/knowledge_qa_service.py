@@ -2,7 +2,7 @@ import logging
 
 from flask import current_app
 
-from extensions import db
+from app.extensions import db
 from app.models import (
     KnowledgeBase,
     KnowledgeChatMessage,

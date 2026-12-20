@@ -2,7 +2,7 @@ from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import func
 
-from extensions import db
+from app.extensions import db
 from app.models import (
     User,
     KnowledgeBase,

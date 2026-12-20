@@ -1,7 +1,7 @@
 from flask import Blueprint, request, jsonify, Response
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from extensions import db
+from app.extensions import db
 from app.models import User
 from app.services.speech_service import speak_text, transcribe_audio
 

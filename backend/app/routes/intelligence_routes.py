@@ -3,7 +3,7 @@ import logging
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from extensions import db
+from app.extensions import db
 from app.agents.intelligence_router import IntelligenceRouter
 from app.models import User
 

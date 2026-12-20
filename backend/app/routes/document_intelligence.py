@@ -5,7 +5,7 @@ import uuid
 from flask import Blueprint, jsonify, request, current_app, send_file
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from extensions import db
+from app.extensions import db
 from app.models import (
     User,
     UploadedFile,

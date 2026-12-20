@@ -5,6 +5,9 @@ import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Bot, User, Copy, Check, ExternalLink, Globe } from "lucide-react";
 import MessageActions from "./MessageActions";
+import AgentApprovalCard from "./AgentApprovalCard";
+import AgentProgress from "./AgentProgress";
+import ToolCallBlock from "../tools/ToolCallBlock";
 
 function CodeBlock({ language, code }) {
   const [copied, setCopied] = useState(false);
@@ -72,6 +75,11 @@ export default function ChatMessage({
   };
 
   const sources = Array.isArray(message.sources) ? message.sources : [];
+  const toolCalls = Array.isArray(message.tool_calls)
+    ? message.tool_calls
+    : message.tool_calls
+    ? [message.tool_calls]
+    : [];
 
   return (
     <div
@@ -131,7 +139,20 @@ export default function ChatMessage({
                 </button>
               </div>
             </form>
-          ) : message.isStreaming && !message.content ? (
+          ) : (
+            <>
+              {!isUser && toolCalls.length > 0 && (
+                <div className="mb-2">
+                  {toolCalls.map((call, index) => (
+                    <ToolCallBlock
+                      key={`${call.step_id || call.name || "tool"}-${index}`}
+                      call={call}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {message.isStreaming && !message.content && toolCalls.length === 0 ? (
             <div className="flex items-center gap-2 py-1 text-sm text-slate-500 dark:text-slate-400">
               <span className="inline-flex gap-1">
                 <span className="h-2 w-2 animate-bounce rounded-full bg-emerald-500 [animation-delay:-0.2s]" />
@@ -168,6 +189,31 @@ export default function ChatMessage({
                 <span className="ml-1 inline-block h-4 w-1.5 animate-pulse bg-emerald-500 align-middle" />
               )}
             </div>
+          )}
+            </>
+          )}
+
+          {!isUser && message.approval && (
+            <AgentApprovalCard approval={message.approval} />
+          )}
+
+          {!isUser && message.agent_events?.length > 0 && (
+            <AgentProgress
+              events={message.agent_events}
+              streaming={Boolean(message.isStreaming)}
+            />
+          )}
+
+          {!isUser && message.error && (
+            <p
+              role="alert"
+              className="mt-3 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+            >
+              {message.error}
+              {message.agent_events?.length
+                ? " You can resume this run from the recovery panel."
+                : ""}
+            </p>
           )}
 
           {!isUser && sources.length > 0 && (

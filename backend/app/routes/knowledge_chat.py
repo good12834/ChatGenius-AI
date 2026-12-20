@@ -3,7 +3,7 @@ import logging
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from extensions import db
+from app.extensions import db
 from app.models import User, KnowledgeBase, AIModel, UploadedFile
 from app.services.knowledge_qa_service import answer_knowledge_question
 from app.services.ollama_service import DEFAULT_MODEL

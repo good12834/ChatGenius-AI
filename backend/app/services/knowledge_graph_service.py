@@ -5,7 +5,7 @@ import re
 from flask import current_app
 from ollama import Client
 
-from extensions import db
+from app.extensions import db
 from app.models import (
     DocumentEntityMention,
     DocumentRelationshipEvidence,

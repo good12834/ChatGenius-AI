@@ -17,10 +17,28 @@ class Config:
 
     # Private upload storage. Never place this inside a public web root.
     UPLOAD_FOLDER = os.path.abspath(
-        os.getenv("UPLOAD_FOLDER") or os.path.join(BASE_DIR, "private_uploads")
+        os.getenv("UPLOAD_FOLDER")
+        or os.getenv("PRIVATE_UPLOAD_FOLDER")
+        or os.path.join(BASE_DIR, "private_uploads")
     )
-    MAX_CONTENT_LENGTH = int(os.getenv("MAX_UPLOAD_BYTES", 10 * 1024 * 1024))
-    ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".docx", ".txt", ".csv"}
+    MAX_CONTENT_LENGTH = int(
+        os.getenv(
+            "MAX_UPLOAD_BYTES",
+            int(os.getenv("MAX_UPLOAD_SIZE_MB", "10")) * 1024 * 1024,
+        )
+    )
+    ALLOWED_UPLOAD_EXTENSIONS = {
+        ".pdf",
+        ".docx",
+        ".txt",
+        ".csv",
+        ".json",
+        ".xlsx",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+    }
 
     # Private PDF report storage. Never serve this folder statically.
     REPORT_FOLDER = os.path.abspath(
@@ -85,6 +103,187 @@ class Config:
     )
     RERANKER_TOP_K = int(os.getenv("RERANKER_TOP_K", "8"))
 
+    # Agent Core: when enabled, requests that have no deterministic
+    # tool plan may ask the active model for a validated JSON task plan
+    # before falling back to model-driven function calling.
+    AGENT_MODEL_PLANNING = (
+        os.getenv("AGENT_MODEL_PLANNING", "false").lower() == "true"
+    )
+    # Autonomous Decision Engine policy flags.
+    AGENT_TOOL_AUTONOMY_ENABLED = (
+        os.getenv("AGENT_TOOL_AUTONOMY_ENABLED", "true").lower() == "true"
+    )
+    AGENT_ALLOW_WEB = (
+        os.getenv("AGENT_ALLOW_WEB", "true").lower() == "true"
+    )
+    AGENT_ALLOW_RESEARCH = (
+        os.getenv("AGENT_ALLOW_RESEARCH", "true").lower() == "true"
+    )
+    AGENT_CLARIFICATION_ENABLED = (
+        os.getenv("AGENT_CLARIFICATION_ENABLED", "false").lower() == "true"
+    )
+    AGENT_FALLBACK_AFTER_TOOL_FAILURE = (
+        os.getenv("AGENT_FALLBACK_AFTER_TOOL_FAILURE", "false").lower()
+        == "true"
+    )
+    AGENT_MAX_TOOL_STEPS = int(os.getenv("AGENT_MAX_TOOL_STEPS", "5"))
+    # Agent Execution Loop: bounded execute -> observe -> reflect -> replan
+    # cycles. ``AGENT_MAX_LOOP_TOOL_CALLS`` caps actual tool executions across
+    # all iterations; ``AGENT_MAX_REPLANS`` caps follow-up plans; a zero
+    # time budget means unlimited.
+    AGENT_MAX_LOOP_ITERATIONS = int(
+        os.getenv("AGENT_MAX_LOOP_ITERATIONS", "5")
+    )
+    AGENT_MAX_LOOP_TOOL_CALLS = int(
+        os.getenv(
+            "AGENT_MAX_LOOP_TOOL_CALLS",
+            os.getenv("AGENT_MAX_TOOL_CALLS", "10"),
+        )
+    )
+    AGENT_MAX_REPLANS = int(os.getenv("AGENT_MAX_REPLANS", "2"))
+    AGENT_LOOP_STALL_LIMIT = int(os.getenv("AGENT_LOOP_STALL_LIMIT", "2"))
+    AGENT_LOOP_TIME_BUDGET_MS = int(
+        os.getenv("AGENT_LOOP_TIME_BUDGET_MS", "0")
+    )
+    AGENT_LOOP_REPLAN_ON_FAILURE = (
+        os.getenv("AGENT_LOOP_REPLAN_ON_FAILURE", "true").lower() == "true"
+    )
+    # Error recovery: one automatic retry for transient tool failures with
+    # exponential backoff (unless the plan sets explicit max_retries).
+    AGENT_AUTO_RETRY_TRANSIENT = (
+        os.getenv("AGENT_AUTO_RETRY_TRANSIENT", "true").lower() == "true"
+    )
+    AGENT_TOOL_RETRY_BACKOFF_MS = int(
+        os.getenv("AGENT_TOOL_RETRY_BACKOFF_MS", "250")
+    )
+    AGENT_TOOL_RETRY_BACKOFF_MAX_MS = int(
+        os.getenv("AGENT_TOOL_RETRY_BACKOFF_MAX_MS", "2000")
+    )
+    # Human approval for confirmation-gated tools (write actions). A request
+    # times out into a denial; silence never approves.
+    AGENT_HUMAN_APPROVAL_ENABLED = (
+        os.getenv("AGENT_HUMAN_APPROVAL_ENABLED", "true").lower() == "true"
+    )
+    AGENT_APPROVAL_TIMEOUT_SECONDS = int(
+        os.getenv("AGENT_APPROVAL_TIMEOUT_SECONDS", "120")
+    )
+    # Observation & Reflection: structured observation summaries and
+    # deterministic reflection verdicts.
+    AGENT_OBSERVATION_MAX_FACTS = int(
+        os.getenv("AGENT_OBSERVATION_MAX_FACTS", "5")
+    )
+    AGENT_OBSERVATION_SUMMARY_CHARS = int(
+        os.getenv("AGENT_OBSERVATION_SUMMARY_CHARS", "500")
+    )
+    AGENT_REFLECTION_RETRY_TRANSIENT = (
+        os.getenv("AGENT_REFLECTION_RETRY_TRANSIENT", "false").lower()
+        == "true"
+    )
+    AGENT_REFLECTION_PARTIAL_VERDICT = os.getenv(
+        "AGENT_REFLECTION_PARTIAL_VERDICT", "complete"
+    )
+    AGENT_REFLECTION_MAX_RECOMMENDATIONS = int(
+        os.getenv("AGENT_REFLECTION_MAX_RECOMMENDATIONS", "5")
+    )
+    AGENT_REFLECTION_COUNT_SKIPPED = (
+        os.getenv("AGENT_REFLECTION_COUNT_SKIPPED", "true").lower() == "true"
+    )
+    # Model-assisted reflection: the deterministic verdict always runs first
+    # and is kept whenever the model call fails or returns an unusable answer.
+    AGENT_MODEL_REFLECTION_ENABLED = (
+        os.getenv("AGENT_MODEL_REFLECTION_ENABLED", "false").lower() == "true"
+    )
+
+    # Multi-agent parallelism and budgets.
+    AGENT_MAX_CONCURRENT_AGENTS = int(
+        os.getenv("AGENT_MAX_CONCURRENT_AGENTS", "3")
+    )
+    AGENT_AGENT_TIMEOUT_SECONDS = int(
+        os.getenv("AGENT_AGENT_TIMEOUT_SECONDS", "120")
+    )
+    AGENT_TIME_BUDGET_MS = int(os.getenv("AGENT_TIME_BUDGET_MS", "0"))
+    AGENT_CORRECTION_ROUNDS = int(
+        os.getenv("AGENT_CORRECTION_ROUNDS", "1")
+    )
+    # Multi-agent run history retention (days). Children cascade on delete.
+    AGENT_RUN_RETENTION_DAYS = int(
+        os.getenv("AGENT_RUN_RETENTION_DAYS", "30")
+    )
+    # A run left "running" this long (e.g. server crash) is marked
+    # interrupted so it can be resumed.
+    AGENT_RUN_STALE_SECONDS = int(
+        os.getenv("AGENT_RUN_STALE_SECONDS", "600")
+    )
+    # Test-only fault injection (e.g. forcing a PDF failure). Never enabled
+    # in production.
+    ALLOW_FAULT_INJECTION = (
+        os.getenv("ALLOW_FAULT_INJECTION", "false").lower() == "true"
+    )
+
+    # Coding agent: generate tests and run them in an isolated environment
+    # when the request asks for execution.
+    CODING_AGENT_RUN_TESTS = (
+        os.getenv("CODING_AGENT_RUN_TESTS", "true").lower() == "true"
+    )
+    CODING_AGENT_TEST_TIMEOUT = int(
+        os.getenv("CODING_AGENT_TEST_TIMEOUT", "30")
+    )
+
+    # Browser agent: domain restrictions and bounded navigation.
+    BROWSER_ALLOWED_DOMAINS = [
+        domain.strip()
+        for domain in os.getenv("BROWSER_ALLOWED_DOMAINS", "").split(",")
+        if domain.strip()
+    ]
+    BROWSER_BLOCKED_DOMAINS = [
+        domain.strip()
+        for domain in os.getenv("BROWSER_BLOCKED_DOMAINS", "").split(",")
+        if domain.strip()
+    ]
+    BROWSER_TIMEOUT = int(os.getenv("BROWSER_TIMEOUT", "15"))
+    BROWSER_MAX_BYTES = int(
+        os.getenv("BROWSER_MAX_BYTES", str(2 * 1024 * 1024))
+    )
+    # Production isolation gate: when a worker URL is configured, browser
+    # sessions run in the isolated worker instead of the API process. The
+    # local interactive driver is only a development convenience.
+    BROWSER_WORKER_URL = os.getenv("BROWSER_WORKER_URL", "")
+    BROWSER_WORKER_TIMEOUT = int(
+        os.getenv("BROWSER_WORKER_TIMEOUT", "120")
+    )
+    BROWSER_ALLOW_LOCAL_DRIVER = (
+        os.getenv("BROWSER_ALLOW_LOCAL_DRIVER", "true").lower() == "true"
+    )
+    # Tool Selection: cap the schemas exposed to the model per request and
+    # allow exposing all autonomous tools when nothing matches the request.
+    AGENT_MAX_SELECTED_TOOLS = int(os.getenv("AGENT_MAX_SELECTED_TOOLS", "4"))
+    AGENT_TOOL_SELECTION_FALLBACK = (
+        os.getenv("AGENT_TOOL_SELECTION_FALLBACK", "true").lower() == "true"
+    )
+
+    # Multi-Step Tool Chaining: allow later tool steps/calls to reference and
+    # consume earlier outputs ({{step_1.result.result}}, {{last...}}).
+    AGENT_TOOL_CHAINING_ENABLED = (
+        os.getenv("AGENT_TOOL_CHAINING_ENABLED", "true").lower() == "true"
+    )
+
+    # Task Persistence & Checkpoint Recovery: persist agent tasks and
+    # execution-loop checkpoints in the app database so interrupted tasks can
+    # resume from the last completed step.
+    AGENT_TASK_PERSISTENCE_ENABLED = (
+        os.getenv("AGENT_TASK_PERSISTENCE_ENABLED", "true").lower() == "true"
+    )
+    AGENT_CHECKPOINT_RECOVERY_ENABLED = (
+        os.getenv("AGENT_CHECKPOINT_RECOVERY_ENABLED", "true").lower()
+        == "true"
+    )
+    AGENT_TASK_MAX_CHECKPOINTS = int(
+        os.getenv("AGENT_TASK_MAX_CHECKPOINTS", "100")
+    )
+    AGENT_TASK_STALE_SECONDS = int(
+        os.getenv("AGENT_TASK_STALE_SECONDS", "300")
+    )
+
     # Gemini (online AI provider). Disabled unless explicitly enabled and
     # an API key is configured.
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -143,3 +342,33 @@ class Config:
         os.getenv("AI_FALLBACK_ENABLED", "true").lower() == "true"
     )
     AI_REQUEST_TIMEOUT = int(os.getenv("AI_REQUEST_TIMEOUT", "240"))
+
+    # Phase 7.10.7 — Advanced File Intelligence & Multimodal AI
+    FILE_INTELLIGENCE_ENABLED = (
+        os.getenv("FILE_INTELLIGENCE_ENABLED", "true").lower() == "true"
+    )
+    DOCUMENT_CHUNK_SIZE = int(os.getenv("DOCUMENT_CHUNK_SIZE", "1000"))
+    DOCUMENT_CHUNK_OVERLAP = int(os.getenv("DOCUMENT_CHUNK_OVERLAP", "150"))
+    DOCUMENT_MAX_CHUNKS = int(os.getenv("DOCUMENT_MAX_CHUNKS", "500"))
+    OCR_ENABLED = os.getenv("OCR_ENABLED", "true").lower() == "true"
+    TESSERACT_CMD = os.getenv("TESSERACT_CMD") or None
+    POPPLER_PATH = os.getenv("POPPLER_PATH") or None
+    OLLAMA_BASE_URL = (
+        os.getenv("OLLAMA_BASE_URL")
+        or os.getenv("OLLAMA_HOST")
+        or "http://localhost:11434"
+    )
+    OLLAMA_EMBEDDING_MODEL = os.getenv(
+        "OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"
+    )
+    OLLAMA_VISION_ENABLED = (
+        os.getenv("OLLAMA_VISION_ENABLED", "true").lower() == "true"
+    )
+    OLLAMA_VISION_MODEL = (
+        os.getenv("OLLAMA_VISION_MODEL")
+        or os.getenv("OLLAMA_DEFAULT_IMAGE_MODEL")
+        or "llava"
+    )
+    MAX_IMAGE_VISION_BYTES = int(
+        os.getenv("MAX_IMAGE_VISION_BYTES", 10 * 1024 * 1024)
+    )

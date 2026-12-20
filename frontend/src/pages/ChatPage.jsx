@@ -3,6 +3,8 @@ import { toast } from "react-hot-toast";
 
 import ChatLayout from "../components/layout/ChatLayout";
 import ChatWindow from "../components/chat/ChatWindow";
+import AgentTaskRecovery from "../components/chat/AgentTaskRecovery";
+import { describeAgentEvent } from "../utils/agentEvents";
 
 import { streamChatMessage } from "../services/chatStreamService";
 
@@ -11,6 +13,7 @@ import {
   createConversation,
   getConversation,
   deleteConversation,
+  updateConversation,
 } from "../services/conversationService";
 
 export default function ChatPage() {
@@ -20,6 +23,7 @@ export default function ChatPage() {
   const [mode, setMode] = useState("auto");
   const [isLoading, setIsLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [memoryEnabled, setMemoryEnabled] = useState(null);
 
   const abortRef = useRef(null);
 
@@ -46,8 +50,22 @@ export default function ChatPage() {
 
     setActiveId(null);
     setMessages([]);
+    setMemoryEnabled(true);
     setSidebarOpen(false);
   }
+
+  const handleToggleMemory = async (enabled) => {
+    if (!activeId) return;
+
+    try {
+      await updateConversation(activeId, { memory_enabled: enabled });
+      setMemoryEnabled(enabled);
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message || "Could not change memory setting."
+      );
+    }
+  };
 
   async function handleSelectConversation(id) {
     if (isLoading) return;
@@ -57,6 +75,7 @@ export default function ChatPage() {
 
       setActiveId(id);
       setMessages(result.messages || []);
+      setMemoryEnabled(result.memory_enabled ?? true);
       setSidebarOpen(false);
     } catch (error) {
       console.error(error);
@@ -77,6 +96,7 @@ export default function ChatPage() {
       if (activeId === id) {
         setActiveId(null);
         setMessages([]);
+        setMemoryEnabled(null);
       }
 
       toast.success("Conversation deleted.");
@@ -90,6 +110,7 @@ export default function ChatPage() {
     if (isLoading || !text.trim()) return;
 
     let conversationId = activeId;
+    let assistantId = null;
 
     try {
       setIsLoading(true);
@@ -114,7 +135,7 @@ export default function ChatPage() {
         content: text,
       };
 
-      const assistantId = `assistant-${Date.now()}`;
+      assistantId = `assistant-${Date.now()}`;
 
       setMessages((previous) => [
         ...previous,
@@ -124,11 +145,31 @@ export default function ChatPage() {
           role: "assistant",
           content: "",
           sources: [],
+          tool_calls: [],
+          isStreaming: true,
         },
       ]);
 
       const controller = new AbortController();
       abortRef.current = controller;
+
+      const updateAssistant = (updater) => {
+        setMessages((previous) =>
+          previous.map((item) =>
+            item.id === assistantId ? updater(item) : item
+          )
+        );
+      };
+
+      const resultSummary = (execution) => {
+        const raw = execution?.result;
+        if (raw && typeof raw === "object") {
+          if (raw.result !== undefined) return String(raw.result);
+          if (raw.utc_time !== undefined) return String(raw.utc_time);
+          if (raw.content !== undefined) return String(raw.content).slice(0, 120);
+        }
+        return execution?.error || undefined;
+      };
 
       await streamChatMessage({
         message: text,
@@ -136,31 +177,126 @@ export default function ChatPage() {
         conversationId,
         signal: controller.signal,
 
+        onEvent: (eventName, payload) => {
+          if (eventName === "token" || eventName === "ping") return;
+
+          if (eventName === "approval_required") {
+            updateAssistant((item) => ({ ...item, approval: payload }));
+          } else if (eventName === "approval_resolved") {
+            updateAssistant((item) => ({ ...item, approval: null }));
+          }
+
+          const described = describeAgentEvent(eventName, payload);
+          if (!described) return;
+
+          updateAssistant((item) => ({
+            ...item,
+            agent_events: [
+              ...(item.agent_events || []).slice(-59),
+              {
+                id: `${Date.now()}-${Math.random()
+                  .toString(36)
+                  .slice(2, 7)}`,
+                type: eventName,
+                at: Date.now(),
+                ...described,
+              },
+            ],
+          }));
+        },
+
         onStart: () => {},
 
         onToken: (token) => {
-          setMessages((previous) =>
-            previous.map((item) =>
-              item.id === assistantId
-                ? {
-                    ...item,
-                    content: item.content + token,
-                  }
-                : item
-            )
-          );
+          updateAssistant((item) => ({
+            ...item,
+            content: item.content + token,
+          }));
+        },
+
+        onToolStart: (payload) => {
+          updateAssistant((item) => ({
+            ...item,
+            tool_calls: [
+              ...(item.tool_calls || []),
+              {
+                name: payload.tool_name,
+                arguments: payload.arguments,
+                template_arguments: payload.template_arguments,
+                chain: payload.chain,
+                status: "running",
+                step_id: payload.step_id,
+              },
+            ],
+          }));
+        },
+
+        onToolResult: (payload) => {
+          updateAssistant((item) => {
+            const calls = [...(item.tool_calls || [])];
+            let index = calls.findIndex(
+              (call) =>
+                payload.step_id && call.step_id === payload.step_id
+            );
+            if (index === -1) {
+              index = calls
+                .map((call) => call.name)
+                .lastIndexOf(payload.tool_name);
+            }
+            const updated = {
+              name: payload.tool_name,
+              arguments: payload.arguments,
+              template_arguments: payload.template_arguments,
+              chain: payload.chain,
+              status:
+                payload.status ||
+                (payload.execution?.success ? "success" : "failed"),
+              step_id: payload.step_id,
+              execution_id: payload.execution?.execution_id,
+              result_summary: resultSummary(payload.execution),
+            };
+            if (index === -1) {
+              calls.push(updated);
+            } else {
+              calls[index] = { ...calls[index], ...updated };
+            }
+            return { ...item, tool_calls: calls };
+          });
+        },
+
+        onToolError: (payload) => {
+          updateAssistant((item) => {
+            const calls = [...(item.tool_calls || [])];
+            const index = calls.findIndex(
+              (call) =>
+                payload.tool_name &&
+                call.name === payload.tool_name &&
+                call.status === "running"
+            );
+            if (index !== -1) {
+              calls[index] = {
+                ...calls[index],
+                status: "failed",
+                result_summary: payload.message,
+              };
+            }
+            return { ...item, tool_calls: calls };
+          });
         },
 
         onDone: async (data) => {
-          if (data.sources) {
-            setMessages((previous) =>
-              previous.map((item) =>
-                item.id === assistantId
-                  ? { ...item, sources: data.sources }
-                  : item
-              )
-            );
-          }
+          const saved = data.assistant_message || {};
+          updateAssistant((item) => ({
+            ...item,
+            ...saved,
+            id: assistantId,
+            content: item.content || saved.content || "",
+            sources:
+              data.sources ?? saved.sources ?? item.sources ?? [],
+            tool_calls:
+              data.tool_calls ?? saved.tool_calls ?? item.tool_calls ?? [],
+            isStreaming: false,
+          }));
 
           await loadConversations();
         },
@@ -172,10 +308,28 @@ export default function ChatPage() {
       });
 
     } catch (error) {
-      if (error.name !== "AbortError") {
+      const aborted = error.name === "AbortError";
+
+      if (!aborted) {
         console.error(error);
         toast.error("Something went wrong.");
       }
+
+      // Never leave the assistant bubble spinning forever: mark it finished
+      // and keep the partial content that already arrived.
+      setMessages((previous) =>
+        previous.map((item) =>
+          item.id === assistantId
+            ? {
+                ...item,
+                isStreaming: false,
+                error: aborted
+                  ? undefined
+                  : error.message || "The AI response failed.",
+              }
+            : item
+        )
+      );
     } finally {
       setIsLoading(false);
       abortRef.current = null;
@@ -214,6 +368,18 @@ export default function ChatPage() {
         mode={mode}
         onModeChange={setMode}
         onOpenSidebar={() => setSidebarOpen(true)}
+        conversationId={activeId}
+        memoryEnabled={memoryEnabled}
+        onToggleMemory={handleToggleMemory}
+        recoveryPanel={
+          <AgentTaskRecovery
+            key={activeId ?? "no-conversation"}
+            conversationId={activeId}
+            onRecovered={() => {
+              if (activeId) handleSelectConversation(activeId);
+            }}
+          />
+        }
       />
     </ChatLayout>
   );

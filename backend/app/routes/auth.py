@@ -9,7 +9,7 @@ from flask_jwt_extended import (
 from email_validator import validate_email, EmailNotValidError
 from sqlalchemy import func, select
 
-from extensions import db, limiter
+from app.extensions import db, limiter
 from app.models import User, TokenBlocklist
 
 auth_bp = Blueprint("auth", __name__)

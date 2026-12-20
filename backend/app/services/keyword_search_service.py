@@ -4,7 +4,7 @@ from operator import add
 
 from sqlalchemy import case, or_
 
-from extensions import db
+from app.extensions import db
 from app.models import DocumentChunk, UploadedFile
 
 TOKEN_PATTERN = re.compile(r"[\w.-]+", flags=re.UNICODE)

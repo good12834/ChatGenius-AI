@@ -3,6 +3,7 @@ import {
   getConversation as apiGetConversation,
   createConversation as apiCreateConversation,
   deleteConversation as apiDeleteConversation,
+  updateConversation as apiUpdateConversation,
 } from "./conversationApi";
 
 export async function getConversations(search = "") {
@@ -15,8 +16,13 @@ export async function getConversation(id) {
   return {
     id: conversation.id,
     title: conversation.title,
+    memory_enabled: conversation.memory_enabled ?? true,
     messages: conversation.messages || [],
   };
+}
+
+export async function updateConversation(id, updates) {
+  return await apiUpdateConversation(id, updates);
 }
 
 export async function createConversation({ title = "New Chat" } = {}) {

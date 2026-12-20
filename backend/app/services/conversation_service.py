@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timezone
 
-from extensions import db
+from app.extensions import db
 from app.models import AIModel, Conversation, Message, UploadedFile, UsageLog, DocumentSession
 from app.services.retrieval_service import build_conversation_document_context
 
@@ -94,6 +94,64 @@ class ConversationService:
         }
 
     @staticmethod
+    def prepare_resume(user, conversation_id, message):
+        """Reload conversation context for an interrupted agent task.
+
+        Unlike :meth:`prepare`, this does not create a duplicate user message
+        when the turn was already persisted before the task was checkpointed.
+        """
+        conversation = Conversation.query.filter_by(
+            id=conversation_id,
+            user_id=user.id,
+        ).first()
+        if not conversation:
+            raise LookupError("Conversation not found")
+
+        history = (
+            Message.query
+            .filter_by(conversation_id=conversation.id)
+            .order_by(Message.created_at.asc(), Message.id.asc())
+            .all()
+        )
+        user_message = next(
+            (
+                item
+                for item in reversed(history)
+                if item.role == "user" and (item.content or "") == message
+            ),
+            None,
+        )
+        if user_message is None:
+            user_message = Message(
+                conversation_id=conversation.id,
+                role="user",
+                content=message,
+            )
+            if conversation.title == "New Chat":
+                conversation.title = message[:60]
+            db.session.add(user_message)
+            conversation.updated_at = datetime.now(timezone.utc)
+            db.session.commit()
+            history = (
+                Message.query
+                .filter_by(conversation_id=conversation.id)
+                .order_by(Message.created_at.asc(), Message.id.asc())
+                .all()
+            )
+
+        document_context = build_conversation_document_context(
+            conversation.id,
+            message,
+            user_id=user.id,
+        )
+        return {
+            "conversation": conversation,
+            "user_message": user_message,
+            "history": history,
+            "document_context": document_context,
+        }
+
+    @staticmethod
     def build_context(history, document_context=""):
         """Build a bounded text context from earlier messages and files."""
         recent = history[-MAX_HISTORY_MESSAGES:]
@@ -138,6 +196,7 @@ class ConversationService:
         model_name,
         elapsed_ms,
         status="success",
+        tool_calls=None,
     ):
         message = Message(
             conversation_id=conversation.id,
@@ -145,6 +204,7 @@ class ConversationService:
             content=answer,
             model_name=model_name or provider,
             response_time_ms=elapsed_ms,
+            tool_calls=tool_calls,
             generation_status=(
                 "interrupted" if status == "cancelled" else "completed"
             ),

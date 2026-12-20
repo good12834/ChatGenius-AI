@@ -8,7 +8,7 @@ from PIL import Image
 from pypdf import PdfReader
 from flask import current_app
 
-from extensions import db
+from app.extensions import db
 from app.models import UploadedFile
 from app.services.file_service import (
     is_path_inside_upload_root,
@@ -86,10 +86,34 @@ def extract_document_text(file_path, extension):
         if reader.is_encrypted:
             raise ValueError("Encrypted PDFs are not supported.")
 
+        empty_pages = []
+        page_map = {}
         for page_number, page in enumerate(reader.pages, start=1):
             text = (page.extract_text() or "").strip()
             if text:
-                pages.append({"page_number": page_number, "text": text})
+                page_map[page_number] = text
+            else:
+                empty_pages.append(page_number)
+
+        if empty_pages:
+            try:
+                from app.services.ocr_service import OCRService
+
+                if OCRService.is_available():
+                    ocr_pages = OCRService.extract_pdf_text(
+                        file_path, page_numbers=empty_pages
+                    )
+                    for item in ocr_pages:
+                        if item.get("text"):
+                            page_map[item["page_number"]] = item["text"]
+            except Exception as exc:
+                logger.warning("PDF OCR fallback skipped: %s", exc)
+
+        for page_number in sorted(page_map):
+            pages.append({
+                "page_number": page_number,
+                "text": page_map[page_number],
+            })
 
     elif extension == ".docx":
         text = _extract_docx_text(file_path).strip()
@@ -119,15 +143,36 @@ def extract_document_text(file_path, extension):
         with Image.open(file_path) as image:
             width, height = image.size
             image_format = image.format or extension.lstrip(".").upper()
+
+        ocr_text = ""
+        try:
+            from app.services.ocr_service import OCRService
+
+            if OCRService.is_available():
+                ocr_text = OCRService.extract_image_text(file_path)
+        except Exception as exc:
+            logger.warning("Image OCR skipped: %s", exc)
+
+        summary = (
+            f"Image attachment ({image_format}, {width}x{height} pixels)."
+        )
+        if ocr_text:
+            summary = f"{summary}\n\nExtracted text (OCR):\n{ocr_text}"
+
         pages.append({
             "page_number": None,
-            "text": (
-                f"Image attachment ({image_format}, "
-                f"{width}x{height} pixels)."
-            ),
+            "text": summary,
         })
 
     return pages
+
+
+class DocumentService:
+    """Class-based facade for document page extraction."""
+
+    @staticmethod
+    def extract_pages(file_path, extension):
+        return extract_document_text(file_path, extension)
 
 
 def extract_text_from_file(file_path, ext):

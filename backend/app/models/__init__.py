@@ -6,8 +6,38 @@ from app.models.ai_model import AIModel
 from app.models.user_settings import UserSettings
 from app.models.usage_log import UsageLog
 from app.models.uploaded_file import UploadedFile
+from app.models.attachment import Attachment
 from app.models.document_chunk import DocumentChunk
+from app.models.audit_log import AuditLog
 from app.models.user_memory import UserMemory
+from app.models.tool_execution import ToolExecution
+from app.models.agent_task import AgentTask, AgentCheckpoint, TaskCheckpoint
+from app.models.agent_message import AgentMessageRecord
+from app.models.browser_session import (
+    BROWSER_ACTIVE,
+    BROWSER_CLOSED,
+    BROWSER_EXPIRED,
+    BROWSER_INTERRUPTED,
+    BROWSER_STATUSES,
+    BrowserSessionRecord,
+)
+from app.models.agent_action import (
+    ACTION_EXECUTING,
+    ACTION_FAILED,
+    ACTION_PENDING,
+    ACTION_STATUSES,
+    ACTION_SUCCEEDED,
+    ACTION_UNKNOWN,
+    AgentActionRecord,
+)
+from app.models.agent import AgentDefinition
+from app.models.agent_run import (
+    RUN_STATUSES,
+    AgentRun,
+    AgentRunTask,
+)
+from app.models.agent_result import AgentResultRecord
+from app.models.agent_execution import AgentExecutionRecord
 from app.models.generation_job import GenerationJob
 from app.models.document_session import DocumentSession
 from app.models.knowledge_base import KnowledgeBase
@@ -23,6 +53,7 @@ from app.models.document_relationship_evidence import (
 )
 
 __all__ = [
+    "AuditLog",
     "User",
     "TokenBlocklist",
     "Conversation",
@@ -31,8 +62,33 @@ __all__ = [
     "UserSettings",
     "UsageLog",
     "UploadedFile",
+    "Attachment",
     "DocumentChunk",
     "UserMemory",
+    "ToolExecution",
+    "AgentTask",
+    "AgentCheckpoint",
+    "AgentMessageRecord",
+    "BrowserSessionRecord",
+    "BROWSER_ACTIVE",
+    "BROWSER_CLOSED",
+    "BROWSER_EXPIRED",
+    "BROWSER_INTERRUPTED",
+    "BROWSER_STATUSES",
+    "AgentActionRecord",
+    "ACTION_EXECUTING",
+    "ACTION_FAILED",
+    "ACTION_PENDING",
+    "ACTION_STATUSES",
+    "ACTION_SUCCEEDED",
+    "ACTION_UNKNOWN",
+    "AgentDefinition",
+    "AgentRun",
+    "AgentRunTask",
+    "AgentResultRecord",
+    "AgentExecutionRecord",
+    "RUN_STATUSES",
+    "TaskCheckpoint",
     "GenerationJob",
     "DocumentSession",
     "KnowledgeBase",

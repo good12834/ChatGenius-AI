@@ -1,11 +1,11 @@
 import os
 
-from extensions import db
+from flask import current_app
+
+from app.extensions import db
 from app.models.document_chunk import DocumentChunk
-from app.services.document_service import (
-    extract_document_text,
-    split_text,
-)
+from app.services.chunking_service import ChunkingService
+from app.services.document_service import extract_document_text
 from app.services.embedding_service import create_embeddings
 
 # Embedding calls are batched to keep synchronous processing reasonably fast.
@@ -31,13 +31,17 @@ def process_uploaded_document(uploaded_file):
             uploaded_file.file_extension
         )
 
+        max_chunks = int(current_app.config.get("DOCUMENT_MAX_CHUNKS", 500))
         pending_chunks = []
         for page in pages:
-            for piece in split_text(page["text"]):
-                pending_chunks.append({
-                    "content": piece,
-                    "page_number": page.get("page_number"),
-                })
+            for item in ChunkingService.split_text(
+                page["text"], page_number=page.get("page_number")
+            ):
+                pending_chunks.append(item)
+                if len(pending_chunks) >= max_chunks:
+                    break
+            if len(pending_chunks) >= max_chunks:
+                break
 
         if not pending_chunks:
             raise ValueError(

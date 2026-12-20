@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from extensions import db
+from app.extensions import db
 from app.models import User, Conversation, Message, DocumentSession
 
 conversations_bp = Blueprint(
@@ -211,6 +211,15 @@ def update_conversation(conversation_id):
             }), 400
 
         conversation.is_archived = data["is_archived"]
+
+    if "memory_enabled" in data:
+        if not isinstance(data["memory_enabled"], bool):
+            return jsonify({
+                "success": False,
+                "message": "memory_enabled must be true or false"
+            }), 400
+
+        conversation.memory_enabled = data["memory_enabled"]
 
     conversation.updated_at = datetime.now(timezone.utc)
 

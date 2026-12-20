@@ -7,7 +7,7 @@ import {
   getMemories,
   saveMemory,
   deleteMemory,
-} from "../services/memoryApi";
+} from "../services/memoryService";
 
 export default function MemorySettings() {
   const [memories, setMemories] = useState([]);
