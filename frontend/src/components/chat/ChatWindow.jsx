@@ -18,6 +18,7 @@ export default function ChatWindow({
   conversationId,
   memoryEnabled,
   onToggleMemory,
+  recoveryPanel = null,
 }) {
   const bottomRef = useRef(null);
 
@@ -73,6 +74,8 @@ export default function ChatWindow({
           />
         )}
       </header>
+
+      {recoveryPanel}
 
       <section className="flex-1 overflow-y-auto">
         {messages.length === 0 ? (

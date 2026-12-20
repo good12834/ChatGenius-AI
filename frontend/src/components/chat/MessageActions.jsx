@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Copy, Check, RotateCcw, Pencil, BookmarkPlus, ExternalLink } from "lucide-react";
+import { Copy, Check, RotateCcw, Pencil, BookmarkPlus } from "lucide-react";
 import AudioPlayer from "./AudioPlayer";
 
 export default function MessageActions({

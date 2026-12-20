@@ -125,6 +125,11 @@ def create_app():
     from app.routes.research_routes import research_bp
     from app.routes.file_intelligence_routes import file_intelligence_bp
     from app.routes.attachment_routes import attachment_bp
+    from app.routes.agent_tasks import agent_tasks_bp
+    from app.routes.agent_routes import agent_bp
+    from app.routes.approvals import approvals_bp
+    from app.routes.browser_routes import browser_bp
+    from app.routes.evaluation_routes import evaluation_bp
     app.register_blueprint(uploads_bp)
     app.register_blueprint(documents_bp)
     app.register_blueprint(document_processing_bp)
@@ -146,6 +151,11 @@ def create_app():
     app.register_blueprint(research_bp, url_prefix="/api/ai")
     app.register_blueprint(file_intelligence_bp)
     app.register_blueprint(attachment_bp)
+    app.register_blueprint(agent_tasks_bp)
+    app.register_blueprint(agent_bp)
+    app.register_blueprint(approvals_bp)
+    app.register_blueprint(browser_bp)
+    app.register_blueprint(evaluation_bp)
 
     # Reject revoked JWT tokens.
     @jwt.token_in_blocklist_loader

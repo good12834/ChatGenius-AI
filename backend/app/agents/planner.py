@@ -37,6 +37,16 @@ from app.agents.contracts import (
     StepOutcome,
     TaskStatus,
 )
+from app.agents.tool_chain import (
+    apply_chain_dependencies,
+    contains_references,
+    extract_references,
+    find_malformed_references,
+    is_full_reference,
+    is_reference_string,
+    rewrite_reference_tokens,
+    sanitize_references_for_validation,
+)
 from app.tools.calculator_tool import calculate
 
 MAX_PLAN_STEPS = 5
@@ -88,7 +98,9 @@ _PROMPT_MATH_RE = re.compile(
 )
 
 _MATH_SUBSTRING_RE = re.compile(
-    r"(?<![\w.])[-+]?[\d(][\d\s+\-*/().%]*[+\-*/%][\d\s+\-*/().%]*"
+    # ``:`` is excluded so timestamps such as ``12:21:51.517194+00:00`` are
+    # never mistaken for arithmetic expressions.
+    r"(?<![\w.:])[-+]?[\d(][\d\s+\-*/().%]*[+\-*/%][\d\s+\-*/().%]*"
 )
 
 _ALLOWED_EXPRESSION_RE = re.compile(r"^[\d\s()+\-*/%.]+$")
@@ -199,6 +211,77 @@ def extract_arithmetic_expression(message: str) -> Optional[str]:
     """Extract the first safe arithmetic expression from natural language."""
     expressions = extract_arithmetic_expressions(message)
     return expressions[0] if expressions else None
+
+
+_CHAIN_NUMBER = r"(\d+(?:\.\d+)?)"
+_CHAIN_SUBJECT = (
+    r"(?:(?:the|that|this)\s+)?(?:(?:previous|last)\s+)?"
+    r"(?:result|answer|value|it)"
+)
+_CHAIN_MULTIPLY_RE = re.compile(
+    r"\b(?:multiply|times)\s+" + _CHAIN_SUBJECT
+    + r"\s+(?:by\s+)?" + _CHAIN_NUMBER + r"\b",
+    re.IGNORECASE,
+)
+_CHAIN_DIVIDE_RE = re.compile(
+    r"\bdivide\s+" + _CHAIN_SUBJECT + r"\s+by\s+" + _CHAIN_NUMBER + r"\b",
+    re.IGNORECASE,
+)
+_CHAIN_ADD_RE = re.compile(
+    r"\badd\s+" + _CHAIN_NUMBER + r"\s+to\s+" + _CHAIN_SUBJECT + r"\b",
+    re.IGNORECASE,
+)
+_CHAIN_SUBTRACT_RE = re.compile(
+    r"\bsubtract\s+" + _CHAIN_NUMBER + r"\s+from\s+" + _CHAIN_SUBJECT + r"\b",
+    re.IGNORECASE,
+)
+_CHAIN_OPERATOR_RE = re.compile(
+    r"\b(?:result|answer|value)\s*"
+    r"(plus|minus|times|multiplied\s+by|divided\s+by|\*|/|\+|-)\s*"
+    + _CHAIN_NUMBER + r"\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_chained_expression(
+    message: str,
+    previous_step_id: Optional[str],
+) -> Optional[str]:
+    """Turn phrases like "multiply the result by 3" into a reference expr."""
+
+    if not previous_step_id or not isinstance(message, str):
+        return None
+    reference = f"{{{{{previous_step_id}.result.result}}}}"
+
+    match = _CHAIN_MULTIPLY_RE.search(message)
+    if match:
+        return f"{reference} * {match.group(1)}"
+    match = _CHAIN_DIVIDE_RE.search(message)
+    if match:
+        return f"{reference} / {match.group(1)}"
+    match = _CHAIN_ADD_RE.search(message)
+    if match:
+        return f"{match.group(1)} + {reference}"
+    match = _CHAIN_SUBTRACT_RE.search(message)
+    if match:
+        return f"{reference} - {match.group(1)}"
+    match = _CHAIN_OPERATOR_RE.search(message)
+    if match:
+        operator = match.group(1).lower()
+        operand = match.group(2)
+        symbols = {
+            "plus": "+",
+            "minus": "-",
+            "times": "*",
+            "multiplied by": "*",
+            "divided by": "/",
+            "*": "*",
+            "/": "/",
+            "+": "+",
+            "-": "-",
+        }
+        return f"{reference} {symbols.get(operator, '+')} {operand}"
+    return None
 
 
 def _wants_current_time(message: str) -> bool:
@@ -343,21 +426,40 @@ def validate_tool_arguments(
         if not isinstance(spec, dict):
             continue
         expected = spec.get("type")
-        checker = _TYPE_CHECKS.get(expected)
-        if checker is not None and not checker(value):
-            return False, f"Argument '{key}' must be of type {expected}."
-        if "enum" in spec and value not in spec["enum"]:
-            return False, f"Argument '{key}' must be one of {spec['enum']}."
+        has_reference = is_reference_string(value)
+        if has_reference:
+            malformed = find_malformed_references(value)
+            if malformed:
+                return (
+                    False,
+                    f"Argument '{key}' contains a malformed output reference "
+                    f"{malformed[0]!r}.",
+                )
+            # Output references are resolved immediately before execution.
+            # An embedded reference stays a string; a full reference may
+            # resolve to any type, so defer the type/enum check until then.
+            if not is_full_reference(value) and expected and expected != "string":
+                return (
+                    False,
+                    f"Argument '{key}' must be of type {expected}.",
+                )
+        else:
+            checker = _TYPE_CHECKS.get(expected)
+            if checker is not None and not checker(value):
+                return False, f"Argument '{key}' must be of type {expected}."
+            if "enum" in spec and value not in spec["enum"]:
+                return False, f"Argument '{key}' must be one of {spec['enum']}."
 
     # Tool-specific semantic validation at planning time.
     if tool_name == "calculator":
         expression = arguments.get("expression", "")
         if not isinstance(expression, str) or not expression.strip():
             return False, "A calculator expression is required."
-        if not _ALLOWED_EXPRESSION_RE.match(expression.strip()):
+        validation_expression = sanitize_references_for_validation(expression)
+        if not _ALLOWED_EXPRESSION_RE.match(validation_expression.strip()):
             return False, "Calculator expression contains unsupported characters."
         try:
-            calculate(expression)
+            calculate(validation_expression)
         except Exception:
             return False, "Calculator expression is not valid."
 
@@ -365,7 +467,11 @@ def validate_tool_arguments(
         file_path = arguments.get("file_path", "")
         if not isinstance(file_path, str) or not file_path.strip():
             return False, "A file path is required."
-        cleaned = file_path.strip().replace("\\", "/")
+        cleaned = (
+            sanitize_references_for_validation(file_path)
+            .strip()
+            .replace("\\", "/")
+        )
         if cleaned.startswith("/") or ".." in cleaned.split("/"):
             return False, "File path must be relative and stay inside uploads."
 
@@ -379,6 +485,8 @@ def _resolve_document_file_path(
 ) -> str:
     """Map a model-provided filename to its stored user-scoped path."""
     if not documents or not isinstance(file_path, str):
+        return file_path
+    if contains_references(file_path):
         return file_path
 
     candidate = file_path.strip().replace("\\", "/")
@@ -410,10 +518,12 @@ class AgentPlanner:
         user_id: Optional[Any] = None,
         conversation_id: Optional[Any] = None,
         max_steps: int = MAX_PLAN_STEPS,
+        enable_chaining: bool = True,
     ):
         self.user_id = user_id
         self.conversation_id = conversation_id
         self.max_steps = max_steps
+        self.enable_chaining = bool(enable_chaining)
         self.state = AgentPhase.IDLE
         self.last_plan: Optional[ExecutionPlan] = None
         self.last_validation_errors: List[str] = []
@@ -509,6 +619,7 @@ class AgentPlanner:
         intents: List[str] = []
         planned_file_paths: set = set()
         previous_clause_step_ids: List[str] = []
+        previous_calculator_step: Optional[PlanStep] = None
         dependency_reasons: List[str] = []
 
         def add_intent(name: str) -> None:
@@ -550,6 +661,17 @@ class AgentPlanner:
             explicit_sequence = sequential or bool(
                 _DEPENDENCY_PHRASES.search(clause_text)
             )
+            if (
+                not expressions
+                and self.enable_chaining
+                and previous_calculator_step is not None
+            ):
+                chained_expression = _extract_chained_expression(
+                    clause_text,
+                    previous_calculator_step.id,
+                )
+                if chained_expression:
+                    expressions = [chained_expression]
             clause_dependencies = (
                 list(previous_clause_step_ids)
                 if explicit_sequence and previous_clause_step_ids
@@ -605,6 +727,11 @@ class AgentPlanner:
 
             steps.extend(clause_steps)
             previous_clause_step_ids = [step.id for step in clause_steps]
+            clause_calculators = [
+                step for step in clause_steps if step.tool == "calculator"
+            ]
+            if clause_calculators:
+                previous_calculator_step = clause_calculators[-1]
 
         steps = steps[: self.max_steps]
         for position, step in enumerate(steps, start=1):
@@ -645,6 +772,8 @@ class AgentPlanner:
             reasoning=reasoning,
             source=source,
         )
+        if self.enable_chaining and plan.steps:
+            plan = apply_chain_dependencies(plan)
         self.last_plan = plan
         return plan
 
@@ -697,6 +826,11 @@ class AgentPlanner:
             "- Never plan tools that require human confirmation.",
             "- Use depends_on with earlier step ids when a task needs an "
             "earlier task's result.",
+            "- To pass an earlier step's output into a later step argument, "
+            "use output references like {{step_1.result.result}} (calculator), "
+            "{{step_1.result.content}} (file content), or "
+            "{{step_1.result.date}} (current_time). References automatically "
+            "create a dependency on that step.",
             "- If no tool is needed, return an empty steps list.",
             "- Respond with valid JSON only. No prose, no code fences.",
             'Format: {"intent": "short_intent", "reasoning": "why", '
@@ -837,6 +971,12 @@ class AgentPlanner:
                 )
                 continue
             arguments = dict(arguments)
+            if contains_references(arguments) and not self.enable_chaining:
+                errors.append(
+                    f"Step {raw_index + 1}: tool chaining references are "
+                    "disabled."
+                )
+                continue
 
             if tool_name == "file_read":
                 arguments["file_path"] = _resolve_document_file_path(
@@ -903,6 +1043,54 @@ class AgentPlanner:
 
         valid_candidate_ids = {candidate["id"] for candidate in candidates}
 
+        # Resolve output references ({{step_id.path}}) to canonical step ids
+        # and turn them into implicit dependencies.  This runs after ids are
+        # assigned so raw ids/indices can be rewritten safely.
+        reference_viable: List[Dict[str, Any]] = []
+        for candidate in candidates:
+            references = extract_references(candidate["arguments"])
+            if not references:
+                candidate["chain_deps"] = []
+                reference_viable.append(candidate)
+                continue
+            mapping: Dict[str, str] = {}
+            chain_deps: List[str] = []
+            references_ok = True
+            for reference in references:
+                target_id = self._resolve_plan_reference(
+                    reference.step_id,
+                    id_map=id_map,
+                    index_map=index_map,
+                    valid_ids=valid_candidate_ids,
+                )
+                if target_id is None:
+                    errors.append(
+                        f"Step {candidate['id']}: chain reference "
+                        f"{reference.display} targets unknown step "
+                        f"'{reference.step_id}'."
+                    )
+                    references_ok = False
+                    break
+                if target_id == candidate["id"]:
+                    errors.append(
+                        f"Step {candidate['id']}: chain reference "
+                        f"{reference.display} cannot reference itself."
+                    )
+                    references_ok = False
+                    break
+                mapping[reference.step_id] = target_id
+                if target_id not in chain_deps:
+                    chain_deps.append(target_id)
+            if not references_ok:
+                continue
+            candidate["arguments"] = rewrite_reference_tokens(
+                candidate["arguments"], mapping
+            )
+            candidate["chain_deps"] = chain_deps
+            reference_viable.append(candidate)
+        candidates = reference_viable
+        valid_candidate_ids = {candidate["id"] for candidate in candidates}
+
         # Resolve dependencies; reject tasks depending on invalid/unknown ids.
         viable: List[Dict[str, Any]] = []
         for candidate in candidates:
@@ -916,6 +1104,10 @@ class AgentPlanner:
                     f"Step {candidate['id']}: depends_on must be a list."
                 )
                 continue
+            raw_dependencies = list(raw_dependencies)
+            for chain_dep in candidate.get("chain_deps") or []:
+                if chain_dep not in raw_dependencies:
+                    raw_dependencies.append(chain_dep)
 
             resolved: List[str] = []
             dependency_ok = True
@@ -1056,6 +1248,38 @@ class AgentPlanner:
                     return json.loads(text[start : end + 1])
                 except Exception:
                     continue
+        return None
+
+    @staticmethod
+    def _resolve_plan_reference(
+        token: str,
+        *,
+        id_map: Dict[str, str],
+        index_map: Dict[int, str],
+        valid_ids: set,
+    ) -> Optional[str]:
+        """Resolve a model-supplied reference target to a canonical step id."""
+        if not isinstance(token, str):
+            return None
+        token = token.strip()
+        if token in id_map and id_map[token] in valid_ids:
+            return id_map[token]
+        if token in valid_ids:
+            return token
+        numeric = None
+        if token.isdigit():
+            numeric = int(token)
+        else:
+            step_match = re.fullmatch(r"step_(\d+)", token)
+            if step_match:
+                numeric = int(step_match.group(1))
+        if numeric is not None:
+            # Prefer 1-based step positions (step_1 == first step) and fall
+            # back to the raw zero-based model index.
+            for index in (numeric - 1, numeric):
+                target = index_map.get(index)
+                if target in valid_ids:
+                    return target
         return None
 
     @staticmethod

@@ -4,7 +4,10 @@ const API_URL = "http://127.0.0.1:5000/api";
  * Stream a chat turn from the unified `/api/chat` endpoint.
  *
  * Handles plain token events as well as Agent Core events
- * (`plan`, `tool_start`, `tool_result`, `tool_error`, `done`, `error`).
+ * (`decision`, `tool_selection`, `plan`, `loop_start`, `loop_iteration`,
+ * `loop_replan`, `loop_end`, `observation`, `chain_resolved`, `chain_error`,
+ * `tool_start`, `tool_result`, `tool_error`, `task_resumed`, `reflection`,
+ * `done`, `error`).
  */
 export async function streamChatMessage({
   message,
@@ -12,8 +15,18 @@ export async function streamChatMessage({
   conversationId = null,
   fileIds,
   signal,
+  onEvent,
   onStart,
   onPlan,
+  onToolSelection,
+  onLoopStart,
+  onLoopIteration,
+  onLoopReplan,
+  onLoopEnd,
+  onObservation,
+  onChainResolved,
+  onChainError,
+  onTaskResumed,
   onToken,
   onToolStart,
   onToolResult,
@@ -72,10 +85,32 @@ export async function streamChatMessage({
       return;
     }
 
+    // Generic hook: lets callers build a live progress timeline from any
+    // event without handling each one individually.
+    onEvent?.(eventName, payload);
+
     if (eventName === "start") {
       onStart?.(payload);
     } else if (eventName === "plan") {
       onPlan?.(payload);
+    } else if (eventName === "tool_selection") {
+      onToolSelection?.(payload);
+    } else if (eventName === "loop_start") {
+      onLoopStart?.(payload);
+    } else if (eventName === "loop_iteration") {
+      onLoopIteration?.(payload);
+    } else if (eventName === "loop_replan") {
+      onLoopReplan?.(payload);
+    } else if (eventName === "loop_end") {
+      onLoopEnd?.(payload);
+    } else if (eventName === "observation") {
+      onObservation?.(payload);
+    } else if (eventName === "chain_resolved") {
+      onChainResolved?.(payload);
+    } else if (eventName === "chain_error") {
+      onChainError?.(payload);
+    } else if (eventName === "task_resumed") {
+      onTaskResumed?.(payload);
     } else if (eventName === "token") {
       onToken?.(payload.content || "");
     } else if (eventName === "tool_start") {

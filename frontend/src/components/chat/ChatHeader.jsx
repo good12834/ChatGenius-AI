@@ -1,4 +1,5 @@
-import { Menu, Sparkles } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Bot, Menu, Sparkles } from "lucide-react";
 import ModelSelector from "./ModelSelector";
 
 export default function ChatHeader({
@@ -28,10 +29,20 @@ export default function ChatHeader({
         </div>
       </div>
 
-      <ModelSelector
-        selectedModel={selectedModel}
-        onModelChange={onModelChange}
-      />
+      <div className="flex items-center gap-3">
+        <Link
+          to="/agents"
+          className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          <Bot size={16} />
+          Agents
+        </Link>
+
+        <ModelSelector
+          selectedModel={selectedModel}
+          onModelChange={onModelChange}
+        />
+      </div>
     </header>
   );
 }

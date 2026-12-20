@@ -3,6 +3,8 @@ import { toast } from "react-hot-toast";
 
 import ChatLayout from "../components/layout/ChatLayout";
 import ChatWindow from "../components/chat/ChatWindow";
+import AgentTaskRecovery from "../components/chat/AgentTaskRecovery";
+import { describeAgentEvent } from "../utils/agentEvents";
 
 import { streamChatMessage } from "../services/chatStreamService";
 
@@ -108,6 +110,7 @@ export default function ChatPage() {
     if (isLoading || !text.trim()) return;
 
     let conversationId = activeId;
+    let assistantId = null;
 
     try {
       setIsLoading(true);
@@ -132,7 +135,7 @@ export default function ChatPage() {
         content: text,
       };
 
-      const assistantId = `assistant-${Date.now()}`;
+      assistantId = `assistant-${Date.now()}`;
 
       setMessages((previous) => [
         ...previous,
@@ -174,6 +177,34 @@ export default function ChatPage() {
         conversationId,
         signal: controller.signal,
 
+        onEvent: (eventName, payload) => {
+          if (eventName === "token" || eventName === "ping") return;
+
+          if (eventName === "approval_required") {
+            updateAssistant((item) => ({ ...item, approval: payload }));
+          } else if (eventName === "approval_resolved") {
+            updateAssistant((item) => ({ ...item, approval: null }));
+          }
+
+          const described = describeAgentEvent(eventName, payload);
+          if (!described) return;
+
+          updateAssistant((item) => ({
+            ...item,
+            agent_events: [
+              ...(item.agent_events || []).slice(-59),
+              {
+                id: `${Date.now()}-${Math.random()
+                  .toString(36)
+                  .slice(2, 7)}`,
+                type: eventName,
+                at: Date.now(),
+                ...described,
+              },
+            ],
+          }));
+        },
+
         onStart: () => {},
 
         onToken: (token) => {
@@ -191,6 +222,8 @@ export default function ChatPage() {
               {
                 name: payload.tool_name,
                 arguments: payload.arguments,
+                template_arguments: payload.template_arguments,
+                chain: payload.chain,
                 status: "running",
                 step_id: payload.step_id,
               },
@@ -213,6 +246,8 @@ export default function ChatPage() {
             const updated = {
               name: payload.tool_name,
               arguments: payload.arguments,
+              template_arguments: payload.template_arguments,
+              chain: payload.chain,
               status:
                 payload.status ||
                 (payload.execution?.success ? "success" : "failed"),
@@ -273,10 +308,28 @@ export default function ChatPage() {
       });
 
     } catch (error) {
-      if (error.name !== "AbortError") {
+      const aborted = error.name === "AbortError";
+
+      if (!aborted) {
         console.error(error);
         toast.error("Something went wrong.");
       }
+
+      // Never leave the assistant bubble spinning forever: mark it finished
+      // and keep the partial content that already arrived.
+      setMessages((previous) =>
+        previous.map((item) =>
+          item.id === assistantId
+            ? {
+                ...item,
+                isStreaming: false,
+                error: aborted
+                  ? undefined
+                  : error.message || "The AI response failed.",
+              }
+            : item
+        )
+      );
     } finally {
       setIsLoading(false);
       abortRef.current = null;
@@ -318,6 +371,15 @@ export default function ChatPage() {
         conversationId={activeId}
         memoryEnabled={memoryEnabled}
         onToggleMemory={handleToggleMemory}
+        recoveryPanel={
+          <AgentTaskRecovery
+            key={activeId ?? "no-conversation"}
+            conversationId={activeId}
+            onRecovered={() => {
+              if (activeId) handleSelectConversation(activeId);
+            }}
+          />
+        }
       />
     </ChatLayout>
   );

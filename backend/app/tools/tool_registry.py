@@ -12,7 +12,7 @@ Every suggested call is looked up here and validated before execution.
 from app.tools.calculator_tool import calculate
 from app.tools.datetime_tool import get_current_time
 from app.tools.file_read_tool import read_file
-from app.tools.calculation_tool import calculate_safe, execute_safe_code
+from app.tools.calculation_tool import calculate_safe, execute_safe_code, run_code_tests
 
 TOOLS = {
     "calculator": {
@@ -83,6 +83,32 @@ TOOLS = {
                 }
             },
             "required": ["code"],
+            "additionalProperties": False,
+        },
+    },
+    "code_execution": {
+        "description": "Run generated Python tests in an isolated temporary environment.",
+        "permission": "write",
+        "requires_confirmation": True,
+        "handler": run_code_tests,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "files": {
+                    "type": "object",
+                    "description": (
+                        "Mapping of filename to Python source code. "
+                        "Include at least one file starting with 'test_'."
+                    ),
+                    "additionalProperties": {"type": "string"},
+                },
+                "timeout_seconds": {
+                    "type": "integer",
+                    "description": "Timeout in seconds for the test run.",
+                    "default": 30,
+                },
+            },
+            "required": ["files"],
             "additionalProperties": False,
         },
     },

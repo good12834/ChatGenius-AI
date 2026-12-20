@@ -5,6 +5,8 @@ import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Bot, User, Copy, Check, ExternalLink, Globe } from "lucide-react";
 import MessageActions from "./MessageActions";
+import AgentApprovalCard from "./AgentApprovalCard";
+import AgentProgress from "./AgentProgress";
 import ToolCallBlock from "../tools/ToolCallBlock";
 
 function CodeBlock({ language, code }) {
@@ -189,6 +191,29 @@ export default function ChatMessage({
             </div>
           )}
             </>
+          )}
+
+          {!isUser && message.approval && (
+            <AgentApprovalCard approval={message.approval} />
+          )}
+
+          {!isUser && message.agent_events?.length > 0 && (
+            <AgentProgress
+              events={message.agent_events}
+              streaming={Boolean(message.isStreaming)}
+            />
+          )}
+
+          {!isUser && message.error && (
+            <p
+              role="alert"
+              className="mt-3 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+            >
+              {message.error}
+              {message.agent_events?.length
+                ? " You can resume this run from the recovery panel."
+                : ""}
+            </p>
           )}
 
           {!isUser && sources.length > 0 && (

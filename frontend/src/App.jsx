@@ -17,6 +17,8 @@ import KnowledgeBaseDetail from "./pages/KnowledgeBaseDetail"
 import MemorySettings from "./pages/MemorySettings"
 import SettingsPage from "./pages/SettingsPage";
 import ChatPage from "./pages/ChatPage"
+import AgentsPage from "./pages/AgentsPage"
+import AgentHistoryPage from "./pages/AgentHistoryPage"
 import ProtectedRoute from "./components/ProtectedRoute"
 import { Toaster } from "react-hot-toast"
 
@@ -107,6 +109,14 @@ function AppRoutes() {
         <Route
           path="/chat"
           element={<ChatPage />}
+        />
+        <Route
+          path="/agents"
+          element={<AgentsPage />}
+        />
+        <Route
+          path="/agents/history"
+          element={<AgentHistoryPage />}
         />
       </Route>
 

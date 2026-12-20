@@ -1,0 +1,13 @@
+# Minimal dependencies for the isolated browser worker image.
+# The base image provides Python and the Playwright browsers.
+Flask
+flask-cors
+flask-jwt-extended
+flask-limiter
+flask-migrate
+flask-sqlalchemy
+PyMySQL
+python-dotenv
+requests
+lxml
+playwright

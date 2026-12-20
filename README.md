@@ -203,6 +203,32 @@ The frontend will be available at `http://localhost:5173`.
 | `MAX_UPLOAD_BYTES` | `10485760` | Max upload size (10 MB) |
 | `RATE_LIMIT_DAILY` | `10000 per day` | Global daily rate limit |
 | `RATE_LIMIT_HOURLY` | `1000 per hour` | Global hourly rate limit |
+| `RATE_LIMIT_STORAGE_URL` | app database | Rate-limit storage URI (`redis://…`, or a database URL); defaults to the built-in SQLAlchemy backend on the app database |
+| `AGENT_MAX_LOOP_ITERATIONS` | `5` | Maximum execute/observe/reflect rounds per agent turn |
+| `AGENT_MAX_LOOP_TOOL_CALLS` | `10` | Maximum tool executions across all loop iterations |
+| `AGENT_MAX_REPLANS` | `2` | Maximum follow-up plans per agent turn |
+| `AGENT_LOOP_STALL_LIMIT` | `2` | Stop after this many iterations with no successful tool result |
+| `AGENT_LOOP_TIME_BUDGET_MS` | `0` | Wall-clock budget for the execution loop (`0` = unlimited) |
+| `AGENT_LOOP_REPLAN_ON_FAILURE` | `true` | Allow replanning after failed/aborted iterations |
+| `AGENT_AUTO_RETRY_TRANSIENT` | `true` | Retry a transient tool failure once (timeouts, 429/503, connection errors) |
+| `AGENT_TOOL_RETRY_BACKOFF_MS` | `250` | Base delay between tool retry attempts |
+| `AGENT_TOOL_RETRY_BACKOFF_MAX_MS` | `2000` | Maximum backoff delay between tool retry attempts |
+| `AGENT_OBSERVATION_MAX_FACTS` | `5` | Maximum extracted facts per observation |
+| `AGENT_OBSERVATION_SUMMARY_CHARS` | `500` | Maximum summary length for an observation |
+| `AGENT_REFLECTION_RETRY_TRANSIENT` | `false` | Return `continue` for transient failures instead of `abort` |
+| `AGENT_REFLECTION_PARTIAL_VERDICT` | `complete` | Verdict when required steps fail but partial results exist |
+| `AGENT_REFLECTION_MAX_RECOMMENDATIONS` | `5` | Maximum reflection recommendations |
+| `AGENT_REFLECTION_COUNT_SKIPPED` | `true` | Count skipped dependent steps as failures |
+| `AGENT_MODEL_REFLECTION_ENABLED` | `false` | Let the model judge observations; the deterministic verdict is used if the model fails |
+| `AGENT_HUMAN_APPROVAL_ENABLED` | `true` | Ask the user to approve confirmation-gated (write) tools |
+| `AGENT_APPROVAL_TIMEOUT_SECONDS` | `120` | Pending approval lifetime; a timeout is a denial |
+| `AGENT_MAX_SELECTED_TOOLS` | `4` | Maximum autonomous tool schemas exposed to the model per step |
+| `AGENT_TOOL_SELECTION_FALLBACK` | `true` | Expose all autonomous tools when no keyword/pattern matches |
+| `AGENT_TOOL_CHAINING_ENABLED` | `true` | Allow `{{step_id.path}}` output references in chained tool steps/calls |
+| `AGENT_TASK_PERSISTENCE_ENABLED` | `true` | Persist agent tasks and execution-loop checkpoints |
+| `AGENT_CHECKPOINT_RECOVERY_ENABLED` | `true` | Allow listing/resuming tasks from checkpoints |
+| `AGENT_TASK_MAX_CHECKPOINTS` | `100` | Maximum checkpoints retained per task |
+| `AGENT_TASK_STALE_SECONDS` | `300` | Age after which an unfinished running task is marked interrupted |
 
 ### Frontend (`frontend/.env`)
 
@@ -221,6 +247,11 @@ All backend routes are prefixed with `/api`.
 | `/api/auth/login` | POST | User login (JWT) |
 | `/api/auth/logout` | POST | Logout / revoke token |
 | `/api/chat/...` | — | Unified chat (SSE streaming, messages, history) |
+| `/api/agent/tasks` | GET | List persisted Agent Core tasks (owner-scoped) |
+| `/api/agent/tasks/<task_id>` | GET/DELETE | Inspect or delete a persisted agent task |
+| `/api/agent/tasks/<task_id>/checkpoints` | GET | List a task's checkpoint history |
+| `/api/agent/tasks/<task_id>/resume` | POST | Resume an interrupted task from its latest checkpoint (JSON or SSE with `{"stream": true}`) |
+| `/api/agent/tasks/<task_id>/cancel` | POST | Cancel a recoverable agent task |
 | `/api/uploads` | POST | Upload a document |
 | `/api/documents` | GET | List user documents |
 | `/api/document-intelligence/...` | — | Classify, summarize, compare, extract entities |

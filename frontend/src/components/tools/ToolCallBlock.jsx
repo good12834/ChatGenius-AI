@@ -30,6 +30,17 @@ export default function ToolCallBlock({ call }) {
       ? "border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-900/30"
       : "border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900";
 
+  // Chained calls carry the original template arguments and the resolved
+  // values that were actually executed.
+  const resolvedArguments = call?.arguments || {};
+  const chainEntries = Object.entries(call?.template_arguments || {}).filter(
+    ([, value]) => typeof value === "string" && value.includes("{{")
+  );
+  const chainLinks = call?.chain?.links || [];
+  const chainSources = [
+    ...new Set(chainLinks.map((link) => link.from_step).filter(Boolean)),
+  ];
+
   const iconVariant =
     status === "running"
       ? "bg-blue-100 text-blue-700 dark:bg-blue-800 dark:text-blue-300"
@@ -56,6 +67,29 @@ export default function ToolCallBlock({ call }) {
           {LABELS[status] || "Waiting"}
           {result ? ` — ${String(result).slice(0, 120)}` : ""}
         </p>
+
+        {chainEntries.length > 0 && (
+          <div className="mt-1 space-y-0.5">
+            {chainEntries.map(([key, template]) => (
+              <p
+                key={key}
+                className="break-all font-mono text-[11px] text-gray-500 dark:text-gray-400"
+              >
+                <span className="opacity-70">{String(template)}</span>
+                {" → "}
+                <span className="text-gray-700 dark:text-gray-200">
+                  {String(resolvedArguments[key] ?? "")}
+                </span>
+              </p>
+            ))}
+          </div>
+        )}
+
+        {chainSources.length > 0 && (
+          <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+            chained from {chainSources.join(", ")}
+          </p>
+        )}
       </div>
 
       {status === "running" && (

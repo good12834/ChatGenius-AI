@@ -209,6 +209,7 @@ def agent_chat():
                 message=values["message"],
                 requested_model="agent",
                 file_ids=values["file_ids"],
+                allow_approval=True,
             )
             return jsonify(payload), 200
         except LookupError as error:
@@ -235,6 +236,7 @@ def agent_chat():
             message=values["message"],
             requested_model="agent",
             file_ids=values["file_ids"],
+            allow_approval=True,
         )
     except LookupError as error:
         return jsonify({"success": False, "message": str(error)}), 404

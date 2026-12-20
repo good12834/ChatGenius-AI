@@ -129,19 +129,33 @@ class StepOutcome:
     result: Any = None
     error: Optional[str] = None
     duration_ms: int = 0
+    # Actual arguments after resolving tool-chain references (when chained).
+    resolved_arguments: Optional[Dict[str, Any]] = None
+    # Chain metadata (resolved references/links) for explainability.
+    chain: Optional[Dict[str, Any]] = None
 
     @property
     def succeeded(self) -> bool:
         return self.status == "success"
 
+    @property
+    def effective_arguments(self) -> Dict[str, Any]:
+        if self.resolved_arguments is not None:
+            return dict(self.resolved_arguments)
+        return dict(self.step.arguments or {})
+
     def to_tool_call(self) -> Dict[str, Any]:
         """Compact record persisted on assistant messages."""
         record: Dict[str, Any] = {
             "name": self.step.tool,
-            "arguments": self.step.arguments,
+            "arguments": self.effective_arguments,
             "execution_id": self.execution_id,
             "status": self.status,
         }
+        if self.resolved_arguments is not None:
+            record["template_arguments"] = dict(self.step.arguments or {})
+        if self.chain:
+            record["chain"] = dict(self.chain)
         if self.result is not None:
             record["result_summary"] = _summarize_result(self.result)
         if self.error:
@@ -149,7 +163,7 @@ class StepOutcome:
         return record
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "step": self.step.to_dict(),
             "status": self.status,
             "execution_id": self.execution_id,
@@ -157,6 +171,11 @@ class StepOutcome:
             "error": self.error,
             "duration_ms": self.duration_ms,
         }
+        if self.resolved_arguments is not None:
+            payload["resolved_arguments"] = dict(self.resolved_arguments)
+        if self.chain:
+            payload["chain"] = dict(self.chain)
+        return payload
 
 
 @dataclass

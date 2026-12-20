@@ -75,6 +75,7 @@ class ChatOrchestrator:
                 message=message,
                 requested_model="agent",
                 file_ids=file_ids,
+                allow_approval=True,
             )
 
         started = time.perf_counter()
@@ -222,6 +223,7 @@ class ChatOrchestrator:
                 message=message,
                 requested_model="agent",
                 file_ids=file_ids,
+                allow_approval=True,
             )
 
         started = time.perf_counter()

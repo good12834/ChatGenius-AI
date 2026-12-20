@@ -538,6 +538,131 @@ class AgentCoreTestCase(unittest.TestCase):
             ToolExecution.query.filter_by(tool_name="calculation").first()
         )
 
+    def test_confirmation_gated_tool_runs_after_human_approval(self):
+        from app.services.approval_service import ApprovalService
+
+        runtime = FakeRuntime(
+            message_responses=[
+                {
+                    "content": (
+                        '<TOOL_CALL>{"name": "calculation", '
+                        '"arguments": {"code": "2 + 2"}}</TOOL_CALL>'
+                    ),
+                    "provider": "ollama",
+                    "model": "fake-local-model",
+                },
+                {
+                    "content": "The calculation was approved and ran.",
+                    "provider": "ollama",
+                    "model": "fake-local-model",
+                },
+            ],
+            stream_text="The calculation was approved and ran.",
+        )
+        orchestrator = AgentOrchestrator(runtime=runtime)
+
+        events = []
+        approval_id = None
+
+        stream = orchestrator.stream(
+            user=self.user,
+            conversation_id=self.conversation.id,
+            message="Run the calculation tool",
+            requested_model="agent",
+            allow_approval=True,
+        )
+
+        # The worker blocks while waiting, so the consumer can approve.
+        for name, payload in stream:
+            events.append((name, payload))
+            if name == "approval_required":
+                approval_id = payload["approval_id"]
+                ApprovalService.resolve(
+                    approval_id, self.user.id, "approve"
+                )
+            if name == "done":
+                break
+
+        names = [name for name, _ in events]
+        self.assertIn("approval_required", names)
+        self.assertIn("approval_resolved", names)
+        self.assertIn("tool_start", names)
+        self.assertTrue(
+            next(
+                payload
+                for name, payload in events
+                if name == "approval_resolved"
+            )["approved"]
+        )
+        execution = ToolExecution.query.filter_by(
+            tool_name="calculation"
+        ).first()
+        self.assertIsNotNone(execution)
+        done = events[-1][1]
+        self.assertEqual(
+            done["assistant_message"]["content"],
+            "The calculation was approved and ran.",
+        )
+
+    def test_approval_callback_requires_opt_in_and_can_deny(self):
+        import threading
+        import time
+
+        from app.services.approval_service import ApprovalService
+
+        orchestrator = AgentOrchestrator(runtime=FakeRuntime())
+
+        self.assertIsNone(
+            orchestrator._approval_callback(
+                user=self.user,
+                conversation=self.conversation,
+                emit=lambda name, payload: None,
+                allow_approval=False,
+            )
+        )
+
+        events = []
+        results = []
+
+        from types import SimpleNamespace
+
+        # Created inside the app context (as the orchestrator's worker does),
+        # then invoked from another thread. The callback only needs IDs.
+        callback = orchestrator._approval_callback(
+            user=SimpleNamespace(id=self.user.id),
+            conversation=SimpleNamespace(id=self.conversation.id),
+            emit=lambda name, payload: events.append((name, payload)),
+            allow_approval=True,
+        )
+        self.assertIsNotNone(callback)
+
+        def run_callback():
+            results.append(
+                callback(
+                    {"name": "calculation", "arguments": {"code": "2 + 2"}}
+                )
+            )
+
+        thread = threading.Thread(target=run_callback)
+        thread.start()
+
+        deadline = time.time() + 5
+        while not events and time.time() < deadline:
+            time.sleep(0.01)
+
+        self.assertTrue(events)
+        ApprovalService.resolve(
+            events[0][1]["approval_id"], self.user.id, "deny"
+        )
+        thread.join(5)
+
+        self.assertEqual(results, [False])
+        self.assertEqual(
+            [name for name, _ in events],
+            ["approval_required", "approval_resolved"],
+        )
+        self.assertFalse(events[-1][1]["approved"])
+
     # -- HTTP API integration --------------------------------------------
     def test_unified_chat_agent_mode_streams_sse(self):
         runtime = FakeRuntime(answers=["SSE answer."])
@@ -878,6 +1003,123 @@ class AgentCoreTestCase(unittest.TestCase):
         self.assertEqual(done["tools"], ["calculator"])
         self.assertIn("42", runtime.answer_calls[0]["prompt"])
         self.assertIn("AVAILABLE TOOLS", runtime.generate_calls[0][1]["content"])
+
+    def test_executor_auto_retries_transient_failures_with_backoff(self):
+        from unittest.mock import patch
+
+        from app.agents.executor import retry_delay_ms
+
+        class TransientThenOk:
+            def __init__(self, error="503 service unavailable"):
+                self.calls = 0
+                self.error = error
+
+            def execute(
+                self, *, user_id, tool_name, arguments, conversation_id=None
+            ):
+                self.calls += 1
+                if self.calls == 1:
+                    return {"success": False, "error": self.error}
+                return {
+                    "success": True,
+                    "execution_id": self.calls,
+                    "result": {"result": 4},
+                }
+
+        plan = ExecutionPlan(
+            steps=[
+                PlanStep(
+                    id="s1",
+                    tool="calculator",
+                    arguments={"expression": "2 + 2"},
+                )
+            ]
+        )
+
+        # Backoff math is capped and exponential.
+        self.assertEqual(retry_delay_ms(1, 100, 150), 100)
+        self.assertEqual(retry_delay_ms(2, 100, 150), 150)
+        self.assertEqual(retry_delay_ms(3, 100, 150), 150)
+        self.assertEqual(retry_delay_ms(1, 0, 0), 0)
+
+        # Enabled by default: one automatic retry for transient errors.
+        self.app.config["AGENT_AUTO_RETRY_TRANSIENT"] = True
+        self.app.config["AGENT_TOOL_RETRY_BACKOFF_MS"] = 0
+        service = TransientThenOk()
+        events = []
+        outcomes = PlanExecutor(tool_service=service).execute(
+            plan,
+            user_id=self.user.id,
+            conversation_id=self.conversation.id,
+            emit=lambda name, payload: events.append((name, payload)),
+        )
+        self.assertEqual(service.calls, 2)
+        self.assertTrue(outcomes[0].succeeded)
+        retries = [payload for name, payload in events if name == "tool_retry"]
+        self.assertEqual(len(retries), 1)
+        self.assertTrue(retries[0]["auto"])
+        self.assertTrue(retries[0]["retryable"])
+        self.assertEqual(retries[0]["attempt"], 1)
+        self.assertEqual(retries[0]["retry_in_ms"], 0)
+
+        # Permanent errors are not retried automatically.
+        service = TransientThenOk(error="file not found")
+        events = []
+        outcomes = PlanExecutor(tool_service=service).execute(
+            plan,
+            user_id=self.user.id,
+            conversation_id=self.conversation.id,
+            emit=lambda name, payload: events.append((name, payload)),
+        )
+        self.assertEqual(service.calls, 1)
+        self.assertFalse(outcomes[0].succeeded)
+        self.assertNotIn("tool_retry", [name for name, _ in events])
+
+        # The feature can be disabled.
+        self.app.config["AGENT_AUTO_RETRY_TRANSIENT"] = False
+        service = TransientThenOk()
+        PlanExecutor(tool_service=service).execute(
+            plan,
+            user_id=self.user.id,
+            conversation_id=self.conversation.id,
+        )
+        self.assertEqual(service.calls, 1)
+        self.app.config["AGENT_AUTO_RETRY_TRANSIENT"] = True
+
+        # Explicit retries sleep with exponential backoff.
+        self.app.config["AGENT_TOOL_RETRY_BACKOFF_MS"] = 100
+        self.app.config["AGENT_TOOL_RETRY_BACKOFF_MAX_MS"] = 150
+
+        class AlwaysFails:
+            def __init__(self):
+                self.calls = 0
+
+            def execute(self, **kwargs):
+                self.calls += 1
+                return {"success": False, "error": "timeout"}
+
+        service = AlwaysFails()
+        plan2 = ExecutionPlan(
+            steps=[
+                PlanStep(
+                    id="s2",
+                    tool="calculator",
+                    arguments={"expression": "1 + 1"},
+                    max_retries=2,
+                )
+            ]
+        )
+        with patch("app.agents.executor.time.sleep") as sleep:
+            PlanExecutor(tool_service=service).execute(
+                plan2,
+                user_id=self.user.id,
+                conversation_id=self.conversation.id,
+            )
+        self.assertEqual(service.calls, 3)
+        self.assertEqual(
+            [call.args[0] for call in sleep.call_args_list],
+            [0.1, 0.15],
+        )
 
     def test_executor_topological_order_retries_and_cycles(self):
         class FlakyToolService:
