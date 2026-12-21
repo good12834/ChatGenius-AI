@@ -19,6 +19,8 @@ import SettingsPage from "./pages/SettingsPage";
 import ChatPage from "./pages/ChatPage"
 import AgentsPage from "./pages/AgentsPage"
 import AgentHistoryPage from "./pages/AgentHistoryPage"
+import DebuggingPage from "./pages/DebuggingPage"
+import PatchReviewPage from "./pages/PatchReviewPage"
 import ProtectedRoute from "./components/ProtectedRoute"
 import { Toaster } from "react-hot-toast"
 
@@ -117,6 +119,14 @@ function AppRoutes() {
         <Route
           path="/agents/history"
           element={<AgentHistoryPage />}
+        />
+        <Route
+          path="/agents/patches/:proposalId"
+          element={<PatchReviewPage />}
+        />
+        <Route
+          path="/debugging"
+          element={<DebuggingPage />}
         />
       </Route>
 

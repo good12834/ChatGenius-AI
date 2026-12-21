@@ -214,6 +214,11 @@ class Config:
     AGENT_RUN_STALE_SECONDS = int(
         os.getenv("AGENT_RUN_STALE_SECONDS", "600")
     )
+    # Repository root that the coding agent may inspect and patch. Patch
+    # paths are confined to it and protected files are never writable.
+    AGENT_REPOSITORY_ROOT = os.path.abspath(
+        os.getenv("AGENT_REPOSITORY_ROOT") or os.path.dirname(BASE_DIR)
+    )
     # Test-only fault injection (e.g. forcing a PDF failure). Never enabled
     # in production.
     ALLOW_FAULT_INJECTION = (

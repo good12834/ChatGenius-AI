@@ -52,6 +52,8 @@ from app.services.agent_action_service import (
 from app.services.document_generation_service import (
     DocumentGenerationService,
 )
+from app.services.patch_engine import PatchError
+from app.services.patch_proposal_service import PatchProposalService
 from app.services.pdf_generation_service import (
     PdfGenerationError,
     PdfGenerationService,
@@ -1428,3 +1430,137 @@ def retry_task(task_id):
         "agent": result.agent,
         "completeness": (result.data or {}).get("completeness"),
     }), 200 if result.success else 502
+
+
+# ---------------------------------------------------------------------------
+# Patch proposals (review, approve, apply, rollback)
+# ---------------------------------------------------------------------------
+def _repository_root():
+    root = str(current_app.config.get("AGENT_REPOSITORY_ROOT") or "")
+    return root if root and os.path.isdir(root) else None
+
+
+@agent_bp.route("/patches", methods=["POST"])
+@jwt_required()
+def create_patch_proposal():
+    user = _current_user()
+    if not user or not user.is_active:
+        return _auth_error()
+
+    root = _repository_root()
+    if root is None:
+        return jsonify({
+            "success": False,
+            "message": "No repository is configured for patch editing.",
+        }), 503
+
+    data = request.get_json(silent=True) or {}
+    patches = data.get("patches")
+    if not isinstance(patches, list):
+        return jsonify({
+            "success": False,
+            "message": "patches must be a list",
+        }), 400
+
+    conversation_id = data.get("conversation_id")
+    if conversation_id is not None and not isinstance(conversation_id, int):
+        return jsonify({
+            "success": False,
+            "message": "Invalid conversation_id",
+        }), 400
+
+    run_checks = data.get("run_checks", False)
+    if not isinstance(run_checks, bool):
+        return jsonify({
+            "success": False,
+            "message": "run_checks must be a boolean",
+        }), 400
+
+    check_timeout = data.get("check_timeout", 60)
+    if not isinstance(check_timeout, int) or isinstance(
+        check_timeout, bool
+    ):
+        return jsonify({
+            "success": False,
+            "message": "check_timeout must be an integer",
+        }), 400
+
+    outcome = PatchProposalService.create(
+        user_id=user.id,
+        repository_root=root,
+        patches=patches,
+        conversation_id=conversation_id,
+        run_checks=run_checks,
+        check_timeout=check_timeout,
+    )
+
+    if not outcome.get("success"):
+        return jsonify({
+            "success": False,
+            "message": "The patch set is invalid.",
+            "errors": outcome.get("errors") or [],
+            "warnings": outcome.get("warnings") or [],
+        }), 400
+
+    return jsonify(outcome), 201
+
+
+@agent_bp.route("/patches/<proposal_id>", methods=["GET"])
+@jwt_required()
+def get_patch_proposal(proposal_id):
+    user = _current_user()
+    if not user or not user.is_active:
+        return _auth_error()
+
+    proposal = PatchProposalService.get(proposal_id, user.id)
+    if proposal is None:
+        return jsonify({
+            "success": False,
+            "message": "Patch proposal not found",
+        }), 404
+
+    return jsonify({
+        "success": True,
+        "proposal": proposal.to_dict(),
+    }), 200
+
+
+@agent_bp.route("/patches/<proposal_id>/apply", methods=["POST"])
+@limiter.limit("10 per minute")
+@jwt_required()
+def apply_patch_proposal(proposal_id):
+    user = _current_user()
+    if not user or not user.is_active:
+        return _auth_error()
+
+    data = request.get_json(silent=True) or {}
+
+    try:
+        outcome = PatchProposalService.apply(
+            proposal_id,
+            user.id,
+            approved=(data.get("approved") is True),
+        )
+    except LookupError as error:
+        return jsonify({"success": False, "message": str(error)}), 404
+    except PatchError as error:
+        return jsonify({"success": False, "message": str(error)}), 400
+
+    return jsonify(outcome), 200
+
+
+@agent_bp.route("/patches/<proposal_id>/rollback", methods=["POST"])
+@jwt_required()
+def rollback_patch_proposal(proposal_id):
+    user = _current_user()
+    if not user or not user.is_active:
+        return _auth_error()
+
+    try:
+        outcome = PatchProposalService.rollback(proposal_id, user.id)
+    except LookupError as error:
+        return jsonify({"success": False, "message": str(error)}), 404
+    except PatchError as error:
+        return jsonify({"success": False, "message": str(error)}), 400
+
+    return jsonify(outcome), 200

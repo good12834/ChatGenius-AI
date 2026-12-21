@@ -8,7 +8,7 @@ export default function AgentSelector({
 }) {
   const toggle = (agent) => {
     if (disabled) return;
-    const name = agent.name || agent.agent;
+    const name = agent.agent || agent.name;
     onChange?.(
       selected.includes(name)
         ? selected.filter((item) => item !== name)
@@ -39,9 +39,9 @@ export default function AgentSelector({
       <div className="grid gap-2 sm:grid-cols-2">
         {agents.map((agent) => (
           <AgentCard
-            key={agent.name || agent.agent}
+            key={agent.agent || agent.name}
             agent={agent}
-            selected={selected.includes(agent.name || agent.agent)}
+            selected={selected.includes(agent.agent || agent.name)}
             onSelect={disabled ? undefined : toggle}
           />
         ))}

@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Bot, Menu, Sparkles } from "lucide-react";
+import { Bot, Bug, Menu, Sparkles } from "lucide-react";
 import ModelSelector from "./ModelSelector";
 
 export default function ChatHeader({
@@ -36,6 +36,14 @@ export default function ChatHeader({
         >
           <Bot size={16} />
           Agents
+        </Link>
+
+        <Link
+          to="/debugging"
+          className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          <Bug size={16} />
+          Debug
         </Link>
 
         <ModelSelector

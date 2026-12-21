@@ -38,6 +38,7 @@ from app.models.agent_run import (
 )
 from app.models.agent_result import AgentResultRecord
 from app.models.agent_execution import AgentExecutionRecord
+from app.models.debugging_plan import DebuggingPlanRecord
 from app.models.generation_job import GenerationJob
 from app.models.document_session import DocumentSession
 from app.models.knowledge_base import KnowledgeBase
@@ -87,6 +88,7 @@ __all__ = [
     "AgentRunTask",
     "AgentResultRecord",
     "AgentExecutionRecord",
+    "DebuggingPlanRecord",
     "RUN_STATUSES",
     "TaskCheckpoint",
     "GenerationJob",
