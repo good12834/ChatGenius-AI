@@ -159,6 +159,13 @@ class Config:
     AGENT_TOOL_RETRY_BACKOFF_MAX_MS = int(
         os.getenv("AGENT_TOOL_RETRY_BACKOFF_MAX_MS", "2000")
     )
+    # Agent-level retry backoff (exponential, bounded, cancel-aware).
+    AGENT_RETRY_BACKOFF_MS = int(
+        os.getenv("AGENT_RETRY_BACKOFF_MS", "250")
+    )
+    AGENT_RETRY_BACKOFF_MAX_MS = int(
+        os.getenv("AGENT_RETRY_BACKOFF_MAX_MS", "1000")
+    )
     # Human approval for confirmation-gated tools (write actions). A request
     # times out into a denial; silence never approves.
     AGENT_HUMAN_APPROVAL_ENABLED = (
@@ -204,6 +211,24 @@ class Config:
     AGENT_TIME_BUDGET_MS = int(os.getenv("AGENT_TIME_BUDGET_MS", "0"))
     AGENT_CORRECTION_ROUNDS = int(
         os.getenv("AGENT_CORRECTION_ROUNDS", "1")
+    )
+    # Adaptive orchestration: re-plan from findings, bounded per turn.
+    AGENT_ADAPTIVE_PLANNING = (
+        os.getenv("AGENT_ADAPTIVE_PLANNING", "false").lower() == "true"
+    )
+    AGENT_MAX_PLAN_ROUNDS = int(
+        os.getenv("AGENT_MAX_PLAN_ROUNDS", "3")
+    )
+    # Advanced agent coordination (Phase 12.5): validated dynamic delegation
+    # from agent recommendations and bounded conflict evidence requests.
+    AGENT_DYNAMIC_DELEGATION = (
+        os.getenv("AGENT_DYNAMIC_DELEGATION", "true").lower() == "true"
+    )
+    AGENT_MAX_DELEGATIONS = int(
+        os.getenv("AGENT_MAX_DELEGATIONS", "3")
+    )
+    AGENT_EVIDENCE_REQUESTS = int(
+        os.getenv("AGENT_EVIDENCE_REQUESTS", "1")
     )
     # Multi-agent run history retention (days). Children cascade on delete.
     AGENT_RUN_RETENTION_DAYS = int(

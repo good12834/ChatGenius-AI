@@ -148,7 +148,7 @@ class RepairVerificationService:
     # Workspace
     # ------------------------------------------------------------------
     @staticmethod
-    def _copy_workspace(repository: RepositoryService) -> str:
+    def copy_workspace(repository: RepositoryService) -> str:
         workspace = tempfile.mkdtemp(prefix="cg_verify_ws_")
         total = 0
         for relative, item in repository.files.items():
@@ -163,7 +163,7 @@ class RepairVerificationService:
         return workspace
 
     @staticmethod
-    def _apply_files(
+    def apply_files(
         workspace: str, patched_files: Dict[str, str]
     ) -> None:
         root = os.path.realpath(workspace)
@@ -182,7 +182,7 @@ class RepairVerificationService:
     # ------------------------------------------------------------------
     # Execution
     # ------------------------------------------------------------------
-    def _run(
+    def run_tests(
         self,
         workspace: str,
         test_files: List[str],
@@ -290,25 +290,25 @@ class RepairVerificationService:
             verification.reason = "No tests were selected for verification."
             return verification
 
-        baseline_workspace = self._copy_workspace(repository)
-        after_workspace = self._copy_workspace(repository)
+        baseline_workspace = self.copy_workspace(repository)
+        after_workspace = self.copy_workspace(repository)
 
         try:
-            self._apply_files(after_workspace, patched_files)
+            self.apply_files(after_workspace, patched_files)
 
             if test_files:
-                verification.baseline_targeted = self._run(
+                verification.baseline_targeted = self.run_tests(
                     baseline_workspace, test_files, timeout=timeout
                 )
-                verification.targeted = self._run(
+                verification.targeted = self.run_tests(
                     after_workspace, test_files, timeout=timeout
                 )
 
             if include_full_suite:
-                verification.baseline_regression = self._run(
+                verification.baseline_regression = self.run_tests(
                     baseline_workspace, [], timeout=timeout
                 )
-                verification.regression = self._run(
+                verification.regression = self.run_tests(
                     after_workspace, [], timeout=timeout
                 )
 

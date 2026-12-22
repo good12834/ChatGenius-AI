@@ -9,6 +9,7 @@ tool execution) instead of duplicating AI systems.
 from app.agents.multi_agent.agent_communication import AgentCommunicationBus
 from app.agents.multi_agent.agent_config import AgentConfig
 from app.agents.multi_agent.agent_context import AgentContext
+from app.agents.multi_agent.agent_coordination import CoordinationTrace
 from app.agents.multi_agent.agent_coordinator import AgentCoordinator
 from app.agents.multi_agent.agent_dispatcher import (
     AgentDispatcher,
@@ -34,6 +35,7 @@ __all__ = [
     "AgentContext",
     "AgentCoordinator",
     "AgentDispatcher",
+    "CoordinationTrace",
     "AgentMessage",
     "AgentRegistry",
     "AgentResult",

@@ -19,7 +19,10 @@ import SettingsPage from "./pages/SettingsPage";
 import ChatPage from "./pages/ChatPage"
 import AgentsPage from "./pages/AgentsPage"
 import AgentHistoryPage from "./pages/AgentHistoryPage"
+import UnifiedWorkflowPage from "./pages/UnifiedWorkflowPage"
 import DebuggingPage from "./pages/DebuggingPage"
+import RepairWorkspacePage from "./pages/RepairWorkspacePage"
+import RepairHistoryPage from "./pages/RepairHistoryPage"
 import PatchReviewPage from "./pages/PatchReviewPage"
 import ProtectedRoute from "./components/ProtectedRoute"
 import { Toaster } from "react-hot-toast"
@@ -121,12 +124,24 @@ function AppRoutes() {
           element={<AgentHistoryPage />}
         />
         <Route
+          path="/agents/workflows"
+          element={<UnifiedWorkflowPage />}
+        />
+        <Route
           path="/agents/patches/:proposalId"
           element={<PatchReviewPage />}
         />
         <Route
           path="/debugging"
           element={<DebuggingPage />}
+        />
+        <Route
+          path="/repair"
+          element={<RepairWorkspacePage />}
+        />
+        <Route
+          path="/repair/history"
+          element={<RepairHistoryPage />}
         />
       </Route>
 

@@ -174,6 +174,13 @@ class ResultAggregator:
     # ------------------------------------------------------------------
     # Conflicts and duplicates
     # ------------------------------------------------------------------
+    @classmethod
+    def detect_conflicts(
+        cls, results: List[AgentResult]
+    ) -> List[Dict[str, Any]]:
+        """Public heuristic conflict detector (same rules as aggregation)."""
+        return cls._conflicts(results)
+
     @staticmethod
     def _conflicts(results: List[AgentResult]) -> List[Dict[str, Any]]:
         conflicts: List[Dict[str, Any]] = []

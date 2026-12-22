@@ -114,20 +114,28 @@ def _rule_matches(keywords: Tuple[str, ...], agent: str, text: str) -> bool:
     return any(_keyword_pattern(keyword).search(text) for keyword in effective)
 
 
+def match_domains(message: str) -> List[Tuple[str, str]]:
+    """Return (agent, reason) for every rule matching the message."""
+    text = message or ""
+    matches: List[Tuple[str, str]] = []
+    for keywords, agent, reason in PLAN_RULES:
+        if _rule_matches(keywords, agent, text):
+            matches.append((agent, reason))
+    return matches
+
+
 def plan_agents(
     message: str,
     max_agents: int = DEFAULT_MAX_PLAN_AGENTS,
 ) -> Tuple[List[str], List[str]]:
-    text = message or ""
     plan: List[str] = []
     reasons: List[str] = []
 
-    for keywords, agent, reason in PLAN_RULES:
+    for agent, reason in match_domains(message):
         if agent in plan:
             continue
-        if _rule_matches(keywords, agent, text):
-            plan.append(agent)
-            reasons.append(reason)
+        plan.append(agent)
+        reasons.append(reason)
 
     return plan[: max(1, max_agents)], reasons
 

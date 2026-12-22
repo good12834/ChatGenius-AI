@@ -39,6 +39,20 @@ from app.models.agent_run import (
 from app.models.agent_result import AgentResultRecord
 from app.models.agent_execution import AgentExecutionRecord
 from app.models.debugging_plan import DebuggingPlanRecord
+from app.models.repair_iteration import RepairIterationRecord
+from app.models.repair_session import (
+    ACTIVE_SESSION_STATUSES,
+    RESUMABLE_SESSION_STATUSES,
+    SESSION_CANCEL_REQUESTED,
+    SESSION_CANCELLED,
+    SESSION_COMPLETED,
+    SESSION_FAILED,
+    SESSION_INTERRUPTED,
+    SESSION_QUEUED,
+    SESSION_RUNNING,
+    SESSION_STATUSES,
+    RepairSessionRecord,
+)
 from app.models.generation_job import GenerationJob
 from app.models.document_session import DocumentSession
 from app.models.knowledge_base import KnowledgeBase
@@ -89,6 +103,18 @@ __all__ = [
     "AgentResultRecord",
     "AgentExecutionRecord",
     "DebuggingPlanRecord",
+    "RepairIterationRecord",
+    "RepairSessionRecord",
+    "SESSION_STATUSES",
+    "SESSION_QUEUED",
+    "SESSION_RUNNING",
+    "SESSION_CANCEL_REQUESTED",
+    "SESSION_CANCELLED",
+    "SESSION_COMPLETED",
+    "SESSION_FAILED",
+    "SESSION_INTERRUPTED",
+    "ACTIVE_SESSION_STATUSES",
+    "RESUMABLE_SESSION_STATUSES",
     "RUN_STATUSES",
     "TaskCheckpoint",
     "GenerationJob",

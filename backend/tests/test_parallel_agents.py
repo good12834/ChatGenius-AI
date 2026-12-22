@@ -333,6 +333,114 @@ class ParallelExecutionTests(unittest.TestCase):
         self.assertIn("budget", steps["second"]["error"].lower())
 
 
+    def test_retry_backoff_is_sliced_and_bounded(self):
+        from unittest.mock import patch
+
+        slept = []
+
+        async def fake_sleep(seconds):
+            slept.append(seconds)
+
+        tracker = Tracker()
+        agent = TimedAgent("always", tracker, fail_times=99)
+
+        with patch(
+            "app.agents.multi_agent.agent_supervisor.asyncio.sleep",
+            new=fake_sleep,
+        ):
+            build(
+                [agent],
+                max_agent_retries=2,
+                max_concurrency=1,
+                correction_rounds=0,
+            ).run(context(), agent_names=["always"])
+
+        self.assertEqual(agent.calls, 3)
+        # 0.25 s after the first failure, 0.5 s after the second.
+        self.assertAlmostEqual(sum(slept), 0.75, places=2)
+        self.assertGreater(len(slept), 2)  # sliced for cancellation
+
+    def test_cancellation_during_backoff_stops_retries(self):
+        from unittest.mock import patch
+
+        cancel = threading.Event()
+
+        async def fake_sleep(seconds):
+            cancel.set()
+
+        tracker = Tracker()
+        agent = TimedAgent("flaky", tracker, fail_times=99)
+
+        with patch(
+            "app.agents.multi_agent.agent_supervisor.asyncio.sleep",
+            new=fake_sleep,
+        ):
+            build(
+                [agent],
+                max_agent_retries=2,
+                max_concurrency=1,
+                correction_rounds=0,
+            ).run(
+                context(), agent_names=["flaky"], cancel_event=cancel
+            )
+
+        self.assertEqual(agent.calls, 1)
+
+    def test_circuit_breaker_skips_repeated_failures(self):
+        tracker = Tracker()
+        agent = TimedAgent("broken", tracker, fail_times=99)
+
+        result = build(
+            [agent],
+            planner_steps=[
+                {"agent": "broken"},
+                {
+                    "agent": "broken",
+                    "depends_on": ["step_1"],
+                    "allow_failed_dependencies": True,
+                },
+            ],
+            max_agent_retries=0,
+            max_concurrency=1,
+            correction_rounds=0,
+        ).run(context())
+
+        self.assertEqual(agent.calls, 1)
+        steps = result.data["steps"]
+        self.assertEqual(len(steps), 2)
+        self.assertEqual(steps[1]["status"], "failed")
+        self.assertIn("unavailable", (steps[1]["error"] or "").lower())
+
+    def test_circuit_breaker_is_per_run(self):
+        tracker = Tracker()
+        agent = TimedAgent("broken", tracker, fail_times=99)
+        supervisor = build(
+            [agent],
+            max_agent_retries=0,
+            max_concurrency=1,
+            correction_rounds=0,
+        )
+
+        supervisor.run(context(), agent_names=["broken"])
+        supervisor.run(context(), agent_names=["broken"])
+
+        self.assertEqual(agent.calls, 2)
+
+    def test_recovered_agent_stays_available(self):
+        tracker = Tracker()
+        agent = TimedAgent("flaky", tracker, fail_times=1)
+
+        build(
+            [agent],
+            max_agent_retries=1,
+            max_concurrency=1,
+            correction_rounds=0,
+        ).run(context(), agent_names=["flaky", "flaky"])
+
+        # failure + recovered attempt + second step
+        self.assertEqual(agent.calls, 3)
+
+
 class AggregationTests(unittest.TestCase):
     def test_dedupes_identifies_conflicts_and_checks_sources(self):
         alpha = AgentResult(

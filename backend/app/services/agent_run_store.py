@@ -133,7 +133,20 @@ class AgentRunStore:
             from extensions import db
 
             now = datetime.now(timezone.utc)
-            steps = (result.data or {}).get("steps") or []
+            result_data = result.data or {}
+            steps = result_data.get("steps") or []
+            artifacts = [
+                item
+                for item in (result_data.get("artifacts") or [])
+                if isinstance(item, dict)
+            ]
+            artifact_ids_by_step: Dict[str, list] = {}
+            for artifact in artifacts:
+                source_step = artifact.get("source_step_id")
+                if source_step:
+                    artifact_ids_by_step.setdefault(
+                        str(source_step), []
+                    ).append(artifact.get("artifact_id"))
             children: Dict[str, Any] = {}
             for child in result.children or []:
                 if child is not None:
@@ -224,11 +237,26 @@ class AgentRunStore:
                             "step_id": dependency,
                             "agent": step_agents.get(dependency),
                             "status": step_status.get(dependency),
+                            "artifact_ids": artifact_ids_by_step.get(
+                                str(dependency), []
+                            ),
                         }
                         for dependency in (step.get("depends_on") or [])
                     ],
                     "execution_status": status,
                     "retry_count": max(0, int(task_row.attempts or 0) - 1),
+                    "requires_approval": bool(
+                        step.get("requires_approval")
+                    ),
+                    "delegated_by": step.get("delegated_by"),
+                    "delegation_reason": step.get("delegation_reason"),
+                    "artifact_inputs": list(
+                        step.get("artifact_inputs") or []
+                    ),
+                    "artifact_outputs": list(
+                        step.get("artifact_outputs")
+                        or artifact_ids_by_step.get(step_id, [])
+                    ),
                 }
 
                 if child is not None:
@@ -273,6 +301,16 @@ class AgentRunStore:
 
             verification = (result.data or {}).get("verification") or {}
             aggregation = (result.data or {}).get("aggregation") or {}
+            workflow_plan = result_data.get("workflow_plan")
+            classification = result_data.get("classification")
+            if isinstance(workflow_plan, dict) and not (
+                run.plan or {}
+            ).get("unified_plan"):
+                run.plan = {
+                    **dict(run.plan or {}),
+                    "unified_plan": workflow_plan,
+                    "classification": classification,
+                }
 
             cancelled = cancelled or any(
                 str(step.get("status")) == "skipped"
@@ -322,6 +360,17 @@ class AgentRunStore:
                 "sources": (
                     (result.data or {}).get("sources") or []
                 )[:50],
+                "workflow_state": result_data.get("workflow_state") or {},
+                "artifacts": artifacts[:50],
+                "artifact_handoffs": (
+                    result_data.get("artifact_handoffs") or []
+                )[:100],
+                "coordination": result_data.get("coordination") or {},
+                "shared_state": result_data.get("shared_state") or {},
+                "approval_requirements": (
+                    result_data.get("approval_requirements") or []
+                )[:20],
+                "verification": verification,
             }
 
             # Messages persisted by the bus during the turn belong to this run.

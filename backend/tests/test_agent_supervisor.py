@@ -91,6 +91,32 @@ class StepsPlanner(BaseAgent):
         )
 
 
+class AdaptivePlanner(BaseAgent):
+    """Planner returning a different plan on each call."""
+
+    def __init__(self, plans):
+        super().__init__(
+            AgentConfig(name="planning", role="planner", capabilities=["plan"])
+        )
+        self.plans = [list(plan) for plan in plans]
+        self.calls = []
+
+    def handle(self, context):
+        self.calls.append(context.message)
+        plan = self.plans.pop(0) if self.plans else []
+        return AgentResult(
+            agent=self.name,
+            success=True,
+            answer="plan",
+            data={
+                "agent_steps": [
+                    {"agent": name, "task": f"task {name}"}
+                    for name in plan
+                ]
+            },
+        )
+
+
 class FlakyAgent(BaseAgent):
     def __init__(self, name, failures=1, answer=None):
         super().__init__(AgentConfig(name=name, capabilities=[name]))
@@ -491,6 +517,81 @@ class SupervisorPersistenceTests(unittest.TestCase):
         )
         self.assertEqual(rows[0].user_id, self.user.id)
         self.assertEqual(rows[0].recipient, "alpha")
+
+
+class AdaptiveOrchestrationTests(unittest.TestCase):
+    def build(self, plans, agents, **kwargs):
+        registry = AgentRegistry()
+        planner = AdaptivePlanner(plans)
+        registry.register(planner)
+        for agent in agents:
+            registry.register(agent)
+        kwargs.setdefault("adaptive", True)
+        kwargs.setdefault("max_rounds", 3)
+        return AgentSupervisor(registry=registry, **kwargs), planner
+
+    def test_replans_from_findings(self):
+        alpha = FakeAgent("alpha", answer="A found x")
+        beta = FakeAgent("beta", answer="B found y")
+        supervisor, planner = self.build(
+            [["alpha"], ["beta"], []], [alpha, beta]
+        )
+
+        events = []
+        result = supervisor.run(
+            context("investigate the issue"),
+            emit=lambda name, payload: events.append(name),
+        )
+
+        self.assertEqual(len(alpha.calls), 1)
+        self.assertEqual(len(beta.calls), 1)
+        self.assertEqual(
+            result.data["agent_plan"], ["alpha", "beta"]
+        )
+        self.assertIn("multi_agent_plan", events)
+        self.assertIn("multi_agent_replan", events)
+        self.assertEqual(len(planner.calls), 3)
+        self.assertIn("Findings from the agents", planner.calls[1])
+        self.assertIn("A found x", planner.calls[1])
+
+    def test_duplicate_plan_stops_the_loop(self):
+        alpha = FakeAgent("alpha")
+        supervisor, planner = self.build(
+            [["alpha"], ["alpha"], ["alpha"]], [alpha]
+        )
+
+        result = supervisor.run(context())
+
+        self.assertEqual(len(alpha.calls), 1)
+        self.assertEqual(result.data["agent_plan"], ["alpha"])
+        self.assertEqual(len(planner.calls), 2)
+
+    def test_adaptive_is_bounded(self):
+        agents = [
+            FakeAgent(name) for name in ("alpha", "beta", "gamma")
+        ]
+        supervisor, _ = self.build(
+            [["alpha"], ["beta"], ["gamma"]],
+            agents,
+            max_rounds=2,
+        )
+
+        result = supervisor.run(context())
+
+        self.assertEqual(
+            result.data["agent_plan"], ["alpha", "beta"]
+        )
+        self.assertEqual(agents[2].calls, [])
+
+    def test_adaptive_off_by_default(self):
+        alpha = FakeAgent("alpha")
+        supervisor, planner = self.build(
+            [["alpha"], ["beta"]], [alpha], adaptive=False
+        )
+
+        supervisor.run(context())
+
+        self.assertEqual(len(planner.calls), 1)
 
 
 class PlanningAgentTests(unittest.TestCase):

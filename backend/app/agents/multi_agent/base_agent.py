@@ -59,6 +59,25 @@ class BaseAgent(ABC):
         event = context.metadata.get("cancel_event")
         return event is not None and event.is_set()
 
+    @staticmethod
+    def publish(context: AgentContext, key: str, value: Any) -> bool:
+        """Publish a bounded value for later agents (shared blackboard)."""
+        try:
+            context.publish(key, value)
+            return True
+        except Exception:
+            logger.warning("Could not publish shared state", exc_info=True)
+            return False
+
+    @staticmethod
+    def read_shared(
+        context: AgentContext, key: str, default: Any = None
+    ) -> Any:
+        try:
+            return context.shared(key, default)
+        except Exception:  # pragma: no cover - defensive
+            return default
+
     def run(self, context: AgentContext) -> AgentResult:
         """Execute :meth:`handle` with error isolation and timing."""
         if not isinstance(context, AgentContext):

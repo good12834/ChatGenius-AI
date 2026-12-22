@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Bot, History } from "lucide-react";
+import { Activity, Bot, History } from "lucide-react";
 
 import AgentExecutionPanel from "../components/agents/AgentExecutionPanel";
 
@@ -19,13 +19,22 @@ export default function AgentsPage() {
             </p>
           </div>
 
-          <Link
-            to="/agents/history"
-            className="flex items-center gap-1.5 rounded-xl border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-gray-900"
-          >
-            <History size={15} />
-            Run history
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/agents/workflows"
+              className="flex items-center gap-1.5 rounded-xl border border-violet-500/40 px-3 py-2 text-sm text-violet-200 hover:bg-violet-500/10"
+            >
+              <Activity size={15} />
+              Unified workflow
+            </Link>
+            <Link
+              to="/agents/history"
+              className="flex items-center gap-1.5 rounded-xl border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-gray-900"
+            >
+              <History size={15} />
+              Run history
+            </Link>
+          </div>
         </header>
 
         <AgentExecutionPanel />

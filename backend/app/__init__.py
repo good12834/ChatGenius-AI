@@ -130,6 +130,8 @@ def create_app():
     from app.routes.approvals import approvals_bp
     from app.routes.browser_routes import browser_bp
     from app.routes.debugging_routes import debugging_bp
+    from app.routes.repair_routes import repair_bp
+    from app.routes.unified_task_routes import unified_bp
     from app.routes.evaluation_routes import evaluation_bp
     app.register_blueprint(uploads_bp)
     app.register_blueprint(documents_bp)
@@ -157,6 +159,8 @@ def create_app():
     app.register_blueprint(approvals_bp)
     app.register_blueprint(browser_bp)
     app.register_blueprint(debugging_bp)
+    app.register_blueprint(repair_bp)
+    app.register_blueprint(unified_bp)
     app.register_blueprint(evaluation_bp)
 
     # Reject revoked JWT tokens.
