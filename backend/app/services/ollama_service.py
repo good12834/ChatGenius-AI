@@ -2,7 +2,7 @@ import os
 
 import httpx
 from flask import current_app
-from ollama import Client
+from ollama import Client, ResponseError
 
 
 OLLAMA_HOST = os.getenv(
@@ -157,10 +157,16 @@ class OllamaService:
                 f"Could not connect to Ollama at {base_url}. "
                 "Make sure Ollama is running."
             ) from None
-        except httpx.RequestError as error:
+        except ResponseError:
+            # Do not forward raw Ollama provider errors to callers.
             raise RuntimeError(
-                f"Ollama request failed: {error}"
-            ) from error
+                "Ollama could not complete the request. Check that the "
+                "selected model is installed."
+            ) from None
+        except httpx.RequestError:
+            raise RuntimeError(
+                "Ollama request failed. Make sure Ollama is running."
+            ) from None
 
         answer = (
             getattr(getattr(response, "message", None), "content", None)

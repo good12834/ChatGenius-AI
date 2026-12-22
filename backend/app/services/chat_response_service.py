@@ -1,27 +1,55 @@
 import json
+import logging
 import os
 
 import requests
+from flask import current_app, has_app_context
 from google import genai
+
+logger = logging.getLogger(__name__)
+
+
+def _setting(key, default=None):
+    """Read an app config value when inside an app context, else env."""
+    if has_app_context():
+        value = current_app.config.get(key)
+        if value is not None:
+            return value
+    return os.getenv(key, default)
 
 
 class ChatResponseService:
     """Generate responses using the selected AI provider."""
 
     def __init__(self):
-        self.ollama_url = os.getenv(
-            "OLLAMA_BASE_URL",
-            "http://localhost:11434"
+        self.ollama_url = str(
+            _setting("OLLAMA_BASE_URL")
+            or _setting("OLLAMA_HOST")
+            or "http://localhost:11434"
+        ).rstrip("/")
+        self.ollama_model = (
+            _setting("OLLAMA_DEFAULT_MODEL")
+            or _setting("OLLAMA_DEFAULT_CHAT_MODEL")
+            or os.getenv("OLLAMA_MODEL")
+            or "llama3.2"
         )
-        self.ollama_model = os.getenv(
-            "OLLAMA_MODEL",
-            "llama3.2"
-        )
+        try:
+            self.ollama_context_length = int(
+                _setting("OLLAMA_CONTEXT_LENGTH", "8192") or 8192
+            )
+        except (TypeError, ValueError):
+            self.ollama_context_length = 8192
+        try:
+            self.ollama_timeout = int(
+                _setting("AI_REQUEST_TIMEOUT", "180") or 180
+            )
+        except (TypeError, ValueError):
+            self.ollama_timeout = 180
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
-        self.gemini_model = os.getenv(
-            "GEMINI_MODEL",
-            "gemini-3.8-flash"
-        )
+        self.gemini_model = _setting("GEMINI_MODEL", "gemini-3.8-flash")
+
+    def _ollama_options(self):
+        return {"num_ctx": self.ollama_context_length}
 
     def ask_ollama(self, message, history=None):
         """Generate a response using Ollama (local AI)."""
@@ -40,14 +68,29 @@ class ChatResponseService:
         try:
             response = requests.post(
                 f"{self.ollama_url}/api/chat",
-                json={"model": self.ollama_model, "messages": messages},
-                timeout=int(os.getenv("AI_REQUEST_TIMEOUT", "180"))
+                json={
+                    "model": self.ollama_model,
+                    "messages": messages,
+                    "stream": False,
+                    "options": self._ollama_options(),
+                },
+                timeout=self.ollama_timeout,
             )
-            if response.status_code == 200:
-                data = response.json()
-                return data.get("message", {}).get("content", "")
-            return ""
+            if response.status_code != 200:
+                logger.warning(
+                    "Ollama chat request failed with status %s",
+                    response.status_code,
+                )
+                return ""
+            data = response.json()
+            message = data.get("message") or {}
+            if not isinstance(message, dict):
+                return ""
+            return message.get("content", "") or ""
         except Exception:
+            logger.warning(
+                "Ollama chat request failed", exc_info=True
+            )
             return ""
 
     def ask_gemini(self, message, history=None):
@@ -93,14 +136,15 @@ class ChatResponseService:
         })
 
         response = requests.post(
-            f"{self.ollama_url.rstrip('/')}/api/chat",
+            f"{self.ollama_url}/api/chat",
             json={
                 "model": self.ollama_model,
                 "messages": messages,
                 "stream": True,
+                "options": self._ollama_options(),
             },
             stream=True,
-            timeout=(10, 300),
+            timeout=(10, max(300, self.ollama_timeout)),
         )
         response.raise_for_status()
         try:
@@ -108,20 +152,27 @@ class ChatResponseService:
                 if not line:
                     continue
                 try:
-                    data = line.decode("utf-8")
+                    data = line.decode("utf-8").strip()
                 except UnicodeDecodeError:
                     continue
-                if not data.startswith("data:"):
+                if not data:
                     continue
-                json_text = data[len("data:"):].strip()
-                if not json_text:
+                # Ollama's native API streams NDJSON (one JSON object per
+                # line). Tolerate SSE-framed proxies that prefix "data:".
+                if data.startswith("data:"):
+                    data = data[len("data:"):].strip()
+                if not data:
                     continue
                 try:
-                    chunk = json.loads(json_text)
+                    chunk = json.loads(data)
                 except ValueError:
                     continue
-                message_obj = chunk.get("message", {})
-                content = message_obj.get("content")
+                message_obj = chunk.get("message") or {}
+                content = (
+                    message_obj.get("content")
+                    if isinstance(message_obj, dict)
+                    else None
+                )
                 if content:
                     yield content
                 if chunk.get("done"):

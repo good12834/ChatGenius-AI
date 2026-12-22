@@ -486,10 +486,11 @@ class ChatOrchestrator:
             def _stream_messages(msgs, mdl):
                 """Stream text chunks for the final answer."""
                 if provider == "ollama":
-                    return ollama_service.stream_response(
-                        messages=[{"role": "user", "content": request_prompt}],
+                    yield from ollama_service.stream_response(
+                        messages=msgs,
                         model=mdl,
                     )
+                    return
                 prompt = "\n".join(
                     f"{m.get('role', 'user').upper()}: {m.get('content', '')}"
                     for m in msgs
@@ -557,30 +558,16 @@ class ChatOrchestrator:
                 }
                 return
 
-            # Stream the final answer token by token.
-            chunks = []
-            try:
-                for token in _stream_messages(tool_aware_messages, model_name):
-                    if token:
-                        chunks.append(token)
-                        yield "token", {"content": token}
-            except Exception:
-                elapsed_ms = int((time.perf_counter() - started) * 1000)
-                ConversationService.log_failure(
-                    user.id, conversation_id, provider, elapsed_ms
-                )
-                logger.exception("Unified token streaming failed")
-                yield "error", {
-                    "success": False,
-                    "message": (
-                        "The AI provider could not finish the answer. Check "
-                        "that Ollama is running and the Gemini API key is "
-                        "configured."
-                    ),
-                }
-                return
+            # The function-calling loop streams the final answer through
+            # ``stream_fn`` and buffers those token events above. Only emit
+            # fallback chunks when the loop produced no token events (for
+            # example a provider returned text without a stream).
+            if not any(
+                event_name == "token" for event_name, _ in pending_events
+            ):
+                for chunk in (re.findall(r"\S+\s*", answer) or [answer]):
+                    yield "token", {"content": chunk}
 
-            answer = "".join(chunks).strip() or answer
             elapsed_ms = int((time.perf_counter() - started) * 1000)
             assistant_message = ConversationService.save_assistant(
                 conversation=turn["conversation"],

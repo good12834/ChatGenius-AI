@@ -86,6 +86,9 @@ class Config:
         os.getenv("OLLAMA_DEFAULT_MODEL") or OLLAMA_DEFAULT_CHAT_MODEL
     )
     OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "120"))
+    OLLAMA_CONTEXT_LENGTH = int(
+        os.getenv("OLLAMA_CONTEXT_LENGTH", "8192")
+    )
 
     # Local Cross-Encoder reranking (Phase 7.8.9). The model is downloaded
     # on first use and cached locally afterwards.
