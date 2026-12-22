@@ -71,7 +71,13 @@ def create_client(api_key, timeout_ms):
     """
     options = {
         "api_key": api_key,
-        "http_options": {"timeout": timeout_ms},
+        # The service layer owns bounded model failover. Disable the SDK's
+        # hidden multi-attempt retries so one unavailable/rate-limited model
+        # cannot consume the whole request timeout before failover runs.
+        "http_options": {
+            "timeout": timeout_ms,
+            "retry_options": {"attempts": 1},
+        },
     }
     if current_app.config.get("GEMINI_ENTERPRISE_MODE", False):
         options["enterprise"] = True
@@ -112,7 +118,16 @@ class GeminiService:
 
         timeout_ms = current_app.config.get("GEMINI_TIMEOUT_MS", 15000)
 
-        client = create_client(api_key, timeout_ms)
+        try:
+            client = create_client(api_key, timeout_ms)
+        except Exception as error:
+            logger.warning(
+                "Gemini client initialization failed (%s)",
+                type(error).__name__,
+            )
+            raise GeminiProviderError(
+                "Gemini is temporarily unavailable."
+            ) from None
 
         last_error = None
         for model in model_chain():
@@ -150,13 +165,14 @@ class GeminiService:
             cache_set("plain", prompt, result)
             return {**result, "cached": False}
 
-        # Never expose provider error details to the frontend.
-        logger.exception(
-            "Gemini generation failed on every model", exc_info=last_error
+        # Never expose provider error details to the frontend or logs.
+        logger.warning(
+            "Gemini generation failed on every model (%s)",
+            type(last_error).__name__ if last_error else "UnknownError",
         )
         raise GeminiProviderError(
             "Gemini is temporarily unavailable."
-        ) from last_error
+        ) from None
 
     @staticmethod
     def stream_response(prompt):
@@ -174,7 +190,16 @@ class GeminiService:
             raise RuntimeError("Gemini API key is not configured.")
 
         timeout_ms = current_app.config.get("GEMINI_TIMEOUT_MS", 15000)
-        client = create_client(api_key, timeout_ms)
+        try:
+            client = create_client(api_key, timeout_ms)
+        except Exception as error:
+            logger.warning(
+                "Gemini client initialization failed (%s)",
+                type(error).__name__,
+            )
+            raise GeminiProviderError(
+                "Gemini is temporarily unavailable."
+            ) from None
 
         last_error = None
         for model in model_chain():
@@ -193,7 +218,7 @@ class GeminiService:
                 if emitted:
                     raise GeminiProviderError(
                         "Gemini stream was interrupted."
-                    ) from error
+                    ) from None
                 last_error = error
                 logger.warning(
                     "Gemini stream model %s failed (%s); trying next model",
@@ -212,9 +237,10 @@ class GeminiService:
                 })
                 return
 
-        logger.exception(
-            "Gemini streaming failed on every model", exc_info=last_error
+        logger.warning(
+            "Gemini streaming failed on every model (%s)",
+            type(last_error).__name__ if last_error else "UnknownError",
         )
         raise GeminiProviderError(
             "Gemini is temporarily unavailable."
-        ) from last_error
+        ) from None

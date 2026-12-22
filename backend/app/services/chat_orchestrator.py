@@ -356,10 +356,16 @@ class ChatOrchestrator:
                     ConversationService.log_failure(
                         user.id, conversation_id, provider, elapsed_ms
                     )
-                    logger.exception("Unified streaming search failed")
+                    logger.warning(
+                        "Unified streaming search failed (%s)",
+                        type(error).__name__,
+                    )
                     yield "error", {
                         "success": False,
-                        "message": str(error),
+                        "message": (
+                            "The AI provider could not answer the search "
+                            "request."
+                        ),
                     }
                     return
 

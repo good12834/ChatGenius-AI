@@ -187,7 +187,9 @@ class DocumentAgent(BaseAgent):
             f"Source index:\n{citation_index or '(none)'}\n\n"
             f"Question:\n{context.message}"
         )
-        result = UnifiedAIRouter.generate(prompt, "auto")
+        result = UnifiedAIRouter.generate(
+            prompt, context.requested_model or "auto"
+        )
 
         return AgentResult(
             agent=self.name,

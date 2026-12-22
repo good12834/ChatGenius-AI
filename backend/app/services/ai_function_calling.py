@@ -469,7 +469,8 @@ class AIFunctionCaller:
                 logger.exception("AI generation failed during function calling")
                 error_message = (
                     "The AI provider could not answer during tool use. "
-                    "Check that Ollama is running."
+                    "Check that the selected AI provider is configured and "
+                    "running."
                 )
                 record_iteration(
                     step + 1, "error", "failed", message=error_message
@@ -511,7 +512,8 @@ class AIFunctionCaller:
                     logger.exception("AI streaming failed during function calling")
                     error_message = (
                         "The AI provider could not finish the answer. "
-                        "Check that Ollama is running."
+                        "Check that the selected AI provider is configured "
+                        "and running."
                     )
                     record_iteration(
                         step + 1, "error", "failed", message=error_message

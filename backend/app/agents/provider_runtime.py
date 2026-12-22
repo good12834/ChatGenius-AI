@@ -87,24 +87,10 @@ class ProviderRuntime:
                         }
                     )
             else:
+                # Explicit provider/mode choices are never silently rewritten
+                # to another provider. When Gemini is disabled the request
+                # stays on the cloud route and fails with a sanitized error.
                 effective_mode = mapped_mode
-                if (
-                    effective_mode in ("cloud", "web", "research")
-                    and not gemini_enabled
-                    and not classification.get("web_search")
-                ):
-                    effective_mode = "local"
-                    classification.update(
-                        {
-                            "intent": "local",
-                            "provider": "ollama",
-                            "web_search": False,
-                            "research": False,
-                            "reason": (
-                                "Gemini is disabled; routed to local Ollama."
-                            ),
-                        }
-                    )
 
             provider = "ollama" if effective_mode == "local" else "gemini"
             classification["provider"] = provider

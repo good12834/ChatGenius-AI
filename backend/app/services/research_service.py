@@ -355,7 +355,16 @@ class ResearchService:
             current_app.config.get("GEMINI_TIMEOUT_MS", 60000),
         )
 
-        client = create_client(api_key, timeout_ms)
+        try:
+            client = create_client(api_key, timeout_ms)
+        except Exception as error:
+            logger.warning(
+                "Gemini research client initialization failed (%s)",
+                type(error).__name__,
+            )
+            raise GeminiProviderError(
+                "Gemini research is temporarily unavailable."
+            ) from None
         config = _research_config()
         contents = f"{RESEARCH_INSTRUCTION}\n\nResearch question:\n{prompt}"
 
@@ -396,13 +405,14 @@ class ResearchService:
             cache_set("research", prompt, result)
             return {**result, "cached": False}
 
-        # Never expose provider error details to the frontend.
-        logger.exception(
-            "Research failed on every model", exc_info=last_error
+        # Never expose provider error details to the frontend or logs.
+        logger.warning(
+            "Research failed on every model (%s)",
+            type(last_error).__name__ if last_error else "UnknownError",
         )
         raise GeminiProviderError(
             "Gemini research is temporarily unavailable."
-        ) from last_error
+        ) from None
 
     @staticmethod
     def as_research_report(result, verification_status):

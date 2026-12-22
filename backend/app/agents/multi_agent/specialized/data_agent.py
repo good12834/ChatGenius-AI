@@ -209,7 +209,9 @@ class DataAgent(BaseAgent):
 
         from app.agents.ai_router import UnifiedAIRouter
 
-        result = UnifiedAIRouter.generate(context.message, "auto")
+        result = UnifiedAIRouter.generate(
+            context.message, context.requested_model or "auto"
+        )
 
         return AgentResult(
             agent=self.name,

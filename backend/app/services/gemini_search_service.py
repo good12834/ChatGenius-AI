@@ -82,7 +82,16 @@ class GeminiSearchService:
         if cached is not None:
             return {**cached, "cached": True}
 
-        client = create_client(api_key, timeout_ms)
+        try:
+            client = create_client(api_key, timeout_ms)
+        except Exception as error:
+            logger.warning(
+                "Gemini search client initialization failed (%s)",
+                type(error).__name__,
+            )
+            raise GeminiProviderError(
+                "Gemini search is temporarily unavailable."
+            ) from None
 
         config = types.GenerateContentConfig(
             system_instruction=(
@@ -144,10 +153,10 @@ class GeminiSearchService:
             cache_set("search", prompt, result)
             return {**result, "cached": False}
 
-        logger.exception(
-            "Gemini grounded search failed on every model",
-            exc_info=last_error,
+        logger.warning(
+            "Gemini grounded search failed on every model (%s)",
+            type(last_error).__name__ if last_error else "UnknownError",
         )
         raise GeminiProviderError(
             "Gemini search is temporarily unavailable."
-        ) from last_error
+        ) from None

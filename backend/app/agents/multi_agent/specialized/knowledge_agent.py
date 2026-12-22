@@ -290,7 +290,9 @@ class KnowledgeAgent(BaseAgent):
             + ("\n".join(chunk_lines) or "(none)")
             + f"\n\nQuestion:\n{context.message}"
         )
-        result = UnifiedAIRouter.generate(prompt, "auto")
+        result = UnifiedAIRouter.generate(
+            prompt, context.requested_model or "auto"
+        )
 
         answer = result.get("answer", "")
         if extraction:
@@ -348,7 +350,9 @@ class KnowledgeAgent(BaseAgent):
             f"Context:\n{document_context[:MAX_CONTEXT_CHARS]}"
             f"\n\nQuestion:\n{context.message}"
         )
-        result = UnifiedAIRouter.generate(prompt, "auto")
+        result = UnifiedAIRouter.generate(
+            prompt, context.requested_model or "auto"
+        )
 
         return AgentResult(
             agent=self.name,

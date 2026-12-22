@@ -59,7 +59,9 @@ class MemoryAgent(BaseAgent):
             f"Earlier conversation:\n{history or '(none)'}\n\n"
             f"Question:\n{context.message}"
         )
-        result = UnifiedAIRouter.generate(prompt, "auto")
+        result = UnifiedAIRouter.generate(
+            prompt, context.requested_model or "auto"
+        )
 
         return AgentResult(
             agent=self.name,

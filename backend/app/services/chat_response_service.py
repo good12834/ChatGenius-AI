@@ -4,7 +4,8 @@ import os
 
 import requests
 from flask import current_app, has_app_context
-from google import genai
+
+from app.services.gemini_service import GeminiProviderError, create_client
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +46,14 @@ class ChatResponseService:
             )
         except (TypeError, ValueError):
             self.ollama_timeout = 180
-        self.gemini_api_key = os.getenv("GEMINI_API_KEY")
+        self.gemini_api_key = _setting("GEMINI_API_KEY")
         self.gemini_model = _setting("GEMINI_MODEL", "gemini-3.8-flash")
+        try:
+            self.gemini_timeout_ms = int(
+                _setting("GEMINI_TIMEOUT_MS", "120000") or 120000
+            )
+        except (TypeError, ValueError):
+            self.gemini_timeout_ms = 120000
 
     def _ollama_options(self):
         return {"num_ctx": self.ollama_context_length}
@@ -99,7 +106,9 @@ class ChatResponseService:
             return ""
 
         try:
-            client = genai.Client(api_key=self.gemini_api_key)
+            client = create_client(
+                self.gemini_api_key, self.gemini_timeout_ms
+            )
 
             gemini_messages = []
             for item in history or []:
@@ -118,7 +127,10 @@ class ChatResponseService:
                 contents=gemini_messages
             )
             return response.text or ""
-        except Exception:
+        except Exception as error:
+            logger.warning(
+                "Gemini request failed (%s)", type(error).__name__
+            )
             return ""
 
     def stream_ollama(self, message, history=None):
@@ -185,9 +197,6 @@ class ChatResponseService:
         if not self.gemini_api_key:
             raise RuntimeError("Gemini API key is not configured.")
 
-        from google import genai
-        client = genai.Client(api_key=self.gemini_api_key)
-
         history_text = ""
         for item in history or []:
             if item.get("role") in ("user", "assistant"):
@@ -199,14 +208,31 @@ Previous conversation:{history_text}
 Current question:{message}
 Answer clearly and accurately."""
 
-        stream = client.models.generate_content_stream(
-            model=self.gemini_model,
-            contents=prompt,
-        )
-        for chunk in stream:
-            text = getattr(chunk, "text", None)
-            if text:
-                yield text
+        emitted = False
+        try:
+            client = create_client(
+                self.gemini_api_key, self.gemini_timeout_ms
+            )
+            stream = client.models.generate_content_stream(
+                model=self.gemini_model,
+                contents=prompt,
+            )
+            for chunk in stream:
+                text = getattr(chunk, "text", None)
+                if text:
+                    emitted = True
+                    yield text
+        except Exception as error:
+            logger.warning(
+                "Gemini stream request failed (%s)", type(error).__name__
+            )
+            if emitted:
+                raise GeminiProviderError(
+                    "Gemini stream was interrupted."
+                ) from None
+            raise GeminiProviderError(
+                "Gemini is temporarily unavailable."
+            ) from None
 
     def stream_generate(self, message, provider="auto", history=None):
         """Return (selected_provider, generator) for streaming.
