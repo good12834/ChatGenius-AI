@@ -7,6 +7,16 @@ from app.services.ollama_service import OllamaService
 from app.services.gemini_service import GeminiService
 from app.services.gemini_search_service import GeminiSearchService
 from app.services.news_fallback_service import NewsFallbackService
+from app.services.provider_resilience import (
+    OPERATION_CHAT,
+    PROVIDER_GEMINI,
+    PROVIDER_OLLAMA,
+    ProviderCallError,
+    ProviderFailureInfo,
+    classify_provider_failure,
+    fallback_allowed as can_fallback,
+    get_registry,
+)
 from app.services.research_service import ResearchService
 from app.services.weather_fallback_service import WeatherFallbackService
 from app.services.web_fallback_service import WebFallbackService
@@ -18,9 +28,15 @@ logger = logging.getLogger(__name__)
 
 class IntelligenceRouter:
     @staticmethod
-    def generate(prompt, mode="auto", context=None):
+    def generate(prompt, mode="auto", context=None, allow_fallback=None):
         if mode not in SUPPORTED_MODES:
             raise ValueError("Invalid intelligence mode.")
+
+        # Only automatic routing (or a caller that explicitly preserved the
+        # original ``auto`` selection) may fall back from Gemini to Ollama.
+        fallback_ok = (
+            mode == "auto" if allow_fallback is None else bool(allow_fallback)
+        )
 
         classification = QueryClassifier.classify(
             prompt, requested_mode=mode
@@ -82,6 +98,60 @@ class IntelligenceRouter:
                 f"{context}\n\nCurrent question:\n{prompt}"
             )
 
+        def invoke_gemini(prompt_text, state):
+            try:
+                return GeminiService.generate_response(prompt_text), state
+            except Exception as error:
+                if not fallback_ok:
+                    raise
+                failure = getattr(error, "failure", None)
+                if not isinstance(failure, ProviderFailureInfo):
+                    failure = classify_provider_failure(
+                        PROVIDER_GEMINI,
+                        error,
+                        operation=OPERATION_CHAT,
+                    )
+                if not can_fallback(failure, allow_fallback=fallback_ok):
+                    raise
+                get_registry().record_fallback(
+                    PROVIDER_GEMINI,
+                    PROVIDER_OLLAMA,
+                    failure.category,
+                )
+                logger.warning(
+                    "Gemini failed (category=%s); falling back to local "
+                    "Ollama for an automatic request.",
+                    failure.category,
+                )
+                try:
+                    fallback_result = OllamaService.generate_response(
+                        prompt_text
+                    )
+                except Exception as fallback_error:
+                    fallback_info = getattr(
+                        fallback_error, "failure", None
+                    )
+                    if not isinstance(fallback_info, ProviderFailureInfo):
+                        fallback_info = classify_provider_failure(
+                            PROVIDER_OLLAMA,
+                            fallback_error,
+                            operation=OPERATION_CHAT,
+                        )
+                    raise ProviderCallError(fallback_info) from None
+                updated_state = {
+                    **state,
+                    "intent": "local",
+                    "provider": "ollama",
+                    "reason": (
+                        "Gemini was unavailable "
+                        f"({failure.category}); routed to local Ollama."
+                    ),
+                    "fallback_used": True,
+                    "fallback_from": PROVIDER_GEMINI,
+                    "fallback_reason": failure.category,
+                }
+                return fallback_result, updated_state
+
         if classification["web_search"]:
             if not current_app.config.get("GEMINI_ENABLED", False):
                 raise RuntimeError("Gemini is disabled.")
@@ -93,12 +163,13 @@ class IntelligenceRouter:
                     result = GeminiSearchService.generate_response(
                         request_prompt
                     )
-            except Exception:
+            except Exception as error:
                 if not current_app.config.get("AI_FALLBACK_ENABLED", True):
                     raise
 
-                logger.exception(
-                    "Grounded search failed; trying fallback sources"
+                logger.warning(
+                    "Grounded search failed (%s); trying fallback sources",
+                    type(error).__name__,
                 )
 
                 result = None
@@ -121,8 +192,11 @@ class IntelligenceRouter:
                             "search_failed": True,
                             "search_provider": "open-meteo",
                         }
-                    except Exception:
-                        logger.exception("Weather fallback failed")
+                    except Exception as error:
+                        logger.warning(
+                            "Weather fallback failed (%s)",
+                            type(error).__name__,
+                        )
                         result = None
 
                 if result is None and current_app.config.get(
@@ -143,10 +217,10 @@ class IntelligenceRouter:
                             "search_failed": True,
                             "search_provider": "google_news",
                         }
-                    except Exception:
+                    except Exception as error:
                         logger.debug(
-                            "News fallback not applicable",
-                            exc_info=True,
+                            "News fallback not applicable (%s)",
+                            type(error).__name__,
                         )
                         result = None
 
@@ -169,10 +243,10 @@ class IntelligenceRouter:
                             "search_failed": False,
                             "search_provider": "duckduckgo",
                         }
-                    except Exception:
+                    except Exception as error:
                         logger.warning(
-                            "DuckDuckGo web fallback failed",
-                            exc_info=True,
+                            "DuckDuckGo web fallback failed (%s)",
+                            type(error).__name__,
                         )
                         result = None
 
@@ -192,26 +266,39 @@ class IntelligenceRouter:
                             ),
                             "search_failed": True,
                         }
-                    except Exception:
-                        logger.exception("Unverified research fallback failed")
+                    except Exception as error:
+                        logger.warning(
+                            "Unverified research fallback failed (%s)",
+                            type(error).__name__,
+                        )
                         result = None
 
                 if result is None:
-                    # Last resort: plain Gemini, never silently another
-                    # provider. The answer is marked as not grounded so the
-                    # UI can warn the user.
-                    result = GeminiService.generate_response(request_prompt)
+                    # Last resort: plain Gemini. Only automatic routing may
+                    # fall back to local Ollama if Gemini itself is down.
+                    result, classification = invoke_gemini(
+                        request_prompt,
+                        {
+                            **classification,
+                            "reason": (
+                                "Google Search was unavailable, so Gemini "
+                                "answered without live search."
+                            ),
+                            "search_failed": True,
+                        },
+                    )
+                    if not classification.get("fallback_used"):
+                        classification = {
+                            **classification,
+                            "reason": (
+                                "Google Search was unavailable, so Gemini "
+                                "answered without live search."
+                            ),
+                            "search_failed": True,
+                        }
                     result = {**result, "grounded": False}
-                    classification = {
-                        **classification,
-                        "reason": (
-                            "Google Search was unavailable, so Gemini answered "
-                            "without live search."
-                        ),
-                        "search_failed": True,
-                    }
         elif classification["provider"] == "gemini":
-            if mode == "auto" and not current_app.config.get(
+            if fallback_ok and not current_app.config.get(
                 "GEMINI_ENABLED", False
             ):
                 result = OllamaService.generate_response(request_prompt)
@@ -220,9 +307,14 @@ class IntelligenceRouter:
                     "intent": "local",
                     "provider": "ollama",
                     "reason": "Gemini is disabled; routed to local Ollama.",
+                    "fallback_used": True,
+                    "fallback_from": PROVIDER_GEMINI,
+                    "fallback_reason": "disabled",
                 }
             else:
-                result = GeminiService.generate_response(request_prompt)
+                result, classification = invoke_gemini(
+                    request_prompt, classification
+                )
         else:
             result = OllamaService.generate_response(request_prompt)
 

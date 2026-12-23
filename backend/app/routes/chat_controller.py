@@ -139,11 +139,18 @@ def unified_chat():
             return jsonify({"success": False, "message": str(error)}), 400
         except RuntimeError as error:
             # Provider-level errors (Ollama timeout, connection refused, etc.)
-            # carry a user-facing message from the service layer.
-            logger.exception("Unified chat request failed")
+            # carry a user-facing message from the service layer. Log only the
+            # exception type so raw provider details never reach the logs.
+            logger.warning(
+                "Unified chat request failed (%s)",
+                type(error).__name__,
+            )
             return jsonify({"success": False, "message": str(error)}), 503
-        except Exception:
-            logger.exception("Unified chat request failed")
+        except Exception as error:
+            logger.warning(
+                "Unified chat request failed (%s)",
+                type(error).__name__,
+            )
             return jsonify({
                 "success": False,
                 "message": (
@@ -164,8 +171,11 @@ def unified_chat():
         return jsonify({"success": False, "message": str(error)}), 404
     except ValueError as error:
         return jsonify({"success": False, "message": str(error)}), 400
-    except Exception:
-        logger.exception("Unified chat stream initialization failed")
+    except Exception as error:
+        logger.warning(
+            "Unified chat stream initialization failed (%s)",
+            type(error).__name__,
+        )
         return jsonify({
             "success": False,
             "message": (
@@ -217,10 +227,16 @@ def agent_chat():
         except ValueError as error:
             return jsonify({"success": False, "message": str(error)}), 400
         except RuntimeError as error:
-            logger.exception("Agent chat request failed")
+            logger.warning(
+                "Agent chat request failed (%s)",
+                type(error).__name__,
+            )
             return jsonify({"success": False, "message": str(error)}), 503
-        except Exception:
-            logger.exception("Agent chat request failed")
+        except Exception as error:
+            logger.warning(
+                "Agent chat request failed (%s)",
+                type(error).__name__,
+            )
             return jsonify({
                 "success": False,
                 "message": (
@@ -242,8 +258,11 @@ def agent_chat():
         return jsonify({"success": False, "message": str(error)}), 404
     except ValueError as error:
         return jsonify({"success": False, "message": str(error)}), 400
-    except Exception:
-        logger.exception("Agent chat stream initialization failed")
+    except Exception as error:
+        logger.warning(
+            "Agent chat stream initialization failed (%s)",
+            type(error).__name__,
+        )
         return jsonify({
             "success": False,
             "message": (

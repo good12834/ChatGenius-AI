@@ -36,24 +36,41 @@ class UnifiedAIRouter:
     """Maps a UI model choice to the Phase 7.9 routing layer."""
 
     @staticmethod
-    def generate(prompt, requested_model="auto", context=None):
+    def generate(
+        prompt,
+        requested_model="auto",
+        context=None,
+        allow_fallback=None,
+    ):
         selection = (requested_model or "auto").strip().lower()
 
         if selection in ("gemini", "cloud"):
             return IntelligenceRouter.generate(
-                prompt, "cloud", context=context
+                prompt,
+                "cloud",
+                context=context,
+                allow_fallback=allow_fallback,
             )
         if selection in ("local", "ollama"):
             return IntelligenceRouter.generate(
-                prompt, "local", context=context
+                prompt,
+                "local",
+                context=context,
+                allow_fallback=allow_fallback,
             )
         if selection in ("web", "research"):
             return IntelligenceRouter.generate(
-                prompt, selection, context=context
+                prompt,
+                selection,
+                context=context,
+                allow_fallback=allow_fallback,
             )
         if selection == "auto":
             return IntelligenceRouter.generate(
-                prompt, "auto", context=context
+                prompt,
+                "auto",
+                context=context,
+                allow_fallback=allow_fallback,
             )
 
         return UnifiedAIRouter._specific_local_model(

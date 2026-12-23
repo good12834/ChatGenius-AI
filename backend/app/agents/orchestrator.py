@@ -20,6 +20,7 @@ All tool executions are audited and rate-limited by the existing
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 import time
@@ -85,6 +86,28 @@ def _chunk_answer(answer: str) -> List[str]:
     return re.findall(r"\S+\s*", answer) or [answer]
 
 
+def _accepts_kwarg(func: Any, name: str) -> bool:
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+    if name in params:
+        return True
+    return any(
+        param.kind == inspect.Parameter.VAR_KEYWORD
+        for param in params.values()
+    )
+
+
+def _runtime_kwargs(func: Any, **candidates: Any) -> Dict[str, Any]:
+    """Forward optional resilience kwargs only to runtimes that accept them."""
+    return {
+        key: value
+        for key, value in candidates.items()
+        if _accepts_kwarg(func, key)
+    }
+
+
 def _config_bool(value: Any, default: bool = True) -> bool:
     if isinstance(value, bool):
         return value
@@ -102,6 +125,7 @@ def _route_to_dict(route: RouteDecision) -> Dict[str, Any]:
         "model_name": route.model_name,
         "classification": dict(route.classification or {}),
         "model_override": route.model_override,
+        "allow_fallback": bool(getattr(route, "allow_fallback", False)),
     }
 
 
@@ -115,6 +139,7 @@ def _route_from_dict(data: Any) -> Optional[RouteDecision]:
             model_name=data.get("model_name"),
             classification=dict(data.get("classification") or {}),
             model_override=data.get("model_override"),
+            allow_fallback=bool(data.get("allow_fallback", False)),
         )
     except Exception:  # pragma: no cover - defensive
         return None
@@ -511,8 +536,11 @@ class AgentOrchestrator:
                         "error",
                         {"success": False, "message": str(error)},
                     ))
-                except Exception:
-                    logger.exception("Agent turn failed while streaming")
+                except Exception as error:
+                    logger.warning(
+                        "Agent turn failed while streaming (%s)",
+                        type(error).__name__,
+                    )
                     outbound.put((
                         "error",
                         {
@@ -587,6 +615,10 @@ class AgentOrchestrator:
             ],
             provider=route.provider,
             model=route.model_name,
+            **_runtime_kwargs(
+                self.runtime.generate_messages,
+                allow_fallback=route.allow_fallback,
+            ),
         )
         if isinstance(result, dict):
             return result.get("content") or ""
@@ -1195,6 +1227,10 @@ class AgentOrchestrator:
                 mode=route.mode,
                 context=agent_context.context_text or None,
                 model_override=route.model_override,
+                **_runtime_kwargs(
+                    self.runtime.generate_answer,
+                    allow_fallback=route.allow_fallback,
+                ),
             )
             answer = (result.get("answer") or "").strip()
             if not answer:
@@ -1240,6 +1276,10 @@ class AgentOrchestrator:
                     mode=route.mode,
                     context=agent_context.context_text or None,
                     model_override=route.model_override,
+                    **_runtime_kwargs(
+                        self.runtime.generate_answer,
+                        allow_fallback=route.allow_fallback,
+                    ),
                 )
                 answer = (result.get("answer") or "").strip()
                 if not answer:
@@ -1292,6 +1332,10 @@ class AgentOrchestrator:
                         mode=route.mode,
                         context=agent_context.context_text or None,
                         model_override=route.model_override,
+                        **_runtime_kwargs(
+                            self.runtime.generate_answer,
+                            allow_fallback=route.allow_fallback,
+                        ),
                     )
                     answer = (result.get("answer") or "").strip()
                     if not answer:
@@ -1345,12 +1389,28 @@ class AgentOrchestrator:
                             "time_budget_ms": self.loop_config.time_budget_ms,
                         },
                     )
+                    stream_meta: Dict[str, Any] = {}
+                    generate_kwargs = _runtime_kwargs(
+                        self.runtime.generate_messages,
+                        allow_fallback=route.allow_fallback,
+                    )
+                    stream_kwargs = _runtime_kwargs(
+                        self.runtime.stream_messages,
+                        allow_fallback=route.allow_fallback,
+                        state=stream_meta,
+                    )
                     caller = AIFunctionCaller(
                         generate_fn=lambda msgs, mdl: self.runtime.generate_messages(
-                            msgs, provider=route.provider, model=mdl
+                            msgs,
+                            provider=route.provider,
+                            model=mdl,
+                            **generate_kwargs,
                         ),
                         stream_fn=lambda msgs, mdl: self.runtime.stream_messages(
-                            msgs, provider=route.provider, model=mdl
+                            msgs,
+                            provider=route.provider,
+                            model=mdl,
+                            **stream_kwargs,
                         ),
                         max_steps=model_max_tool_calls,
                         enable_chaining=self.tool_chaining_enabled,
@@ -1371,6 +1431,23 @@ class AgentOrchestrator:
                             allow_approval=allow_approval,
                         ),
                     )
+                    if stream_meta.get("provider"):
+                        route_provider = stream_meta["provider"]
+                        route = RouteDecision(
+                            **{
+                                **route.__dict__,
+                                "provider": route_provider,
+                                "allow_fallback": False,
+                            }
+                        )
+                        call_result["provider"] = route_provider
+                        if stream_meta.get("fallback_from"):
+                            call_result["fallback_from"] = stream_meta[
+                                "fallback_from"
+                            ]
+                            call_result["fallback_reason"] = stream_meta.get(
+                                "fallback_reason"
+                            )
 
                     model_tool_calls = list(
                         call_result.get("tool_calls") or []
@@ -1482,15 +1559,24 @@ class AgentOrchestrator:
                                 "loop_status": loop_status,
                             },
                         )
+                        partial_answer = (
+                            call_result.get("partial_answer") or ""
+                        ).strip()
                         if not any(name == "error" for name, _ in events):
                             emit(
                                 "error",
-                                {"success": False, "message": error_message},
+                                {
+                                    "success": False,
+                                    "message": error_message,
+                                    "partial": bool(partial_answer),
+                                },
                             )
                         return (
                             {
                                 "success": False,
                                 "message": error_message,
+                                "partial_answer": partial_answer,
+                                "partial": bool(partial_answer),
                                 "conversation_id": conversation.id,
                                 "agent_mode": True,
                                 "tool_selection": tool_selection_payload,
@@ -1789,6 +1875,10 @@ class AgentOrchestrator:
                 ],
                 provider=route.provider,
                 model=route.model_name,
+                **_runtime_kwargs(
+                    self.runtime.generate_messages,
+                    allow_fallback=route.allow_fallback,
+                ),
             )
 
         try:
@@ -1800,7 +1890,10 @@ class AgentOrchestrator:
                 extra_context=context_text,
             )
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("Model-assisted planning failed: %s", exc)
+            logger.warning(
+                "Model-assisted planning failed (%s)",
+                type(exc).__name__,
+            )
             return ExecutionPlan(
                 plan_id=f"plan_{int(time.time() * 1000)}",
                 intent="general",

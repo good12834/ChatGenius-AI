@@ -71,8 +71,11 @@ def hybrid_chat():
             "success": False,
             "message": str(error)
         }), 400
-    except Exception:
-        logger.exception("Hybrid AI request failed")
+    except Exception as error:
+        logger.warning(
+            "Hybrid AI request failed (%s)",
+            type(error).__name__,
+        )
         return jsonify({
             "success": False,
             "message": (

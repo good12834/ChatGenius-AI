@@ -54,8 +54,11 @@ def test_gemini():
             "success": False,
             "message": str(error)
         }), 503
-    except Exception:
-        logger.exception("Unexpected Gemini route error")
+    except Exception as error:
+        logger.warning(
+            "Unexpected Gemini route error (%s)",
+            type(error).__name__,
+        )
         return jsonify({
             "success": False,
             "message": "Gemini is temporarily unavailable."

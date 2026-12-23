@@ -25,8 +25,11 @@ def _fallback_report(prompt):
         if is_weather_query(prompt):
             try:
                 weather = WeatherFallbackService.generate_response(prompt)
-            except Exception:
-                logger.exception("Research weather fallback failed")
+            except Exception as error:
+                logger.warning(
+                    "Research weather fallback failed (%s)",
+                    type(error).__name__,
+                )
             else:
                 return ResearchService.as_research_report(
                     weather, "weather_data_fallback"
@@ -35,9 +38,10 @@ def _fallback_report(prompt):
     if current_app.config.get("NEWS_FALLBACK_ENABLED", False):
         try:
             news = NewsFallbackService.generate_response(prompt)
-        except Exception:
+        except Exception as error:
             logger.debug(
-                "Research news fallback not applicable", exc_info=True
+                "Research news fallback not applicable (%s)",
+                type(error).__name__,
             )
         else:
             return ResearchService.as_research_report(
@@ -46,8 +50,11 @@ def _fallback_report(prompt):
 
     try:
         return ResearchService.generate_unverified(prompt)
-    except Exception:
-        logger.exception("Unverified research fallback failed")
+    except Exception as error:
+        logger.warning(
+            "Unverified research fallback failed (%s)",
+            type(error).__name__,
+        )
         return None
 
 
@@ -116,8 +123,11 @@ def perform_research():
                 "enabled and the API key is configured."
             )
         }), 503
-    except Exception:
-        logger.exception("Research request failed")
+    except Exception as error:
+        logger.warning(
+            "Research request failed (%s)",
+            type(error).__name__,
+        )
         return jsonify({
             "success": False,
             "message": "Research is temporarily unavailable."

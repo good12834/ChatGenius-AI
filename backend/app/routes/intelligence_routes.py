@@ -74,8 +74,11 @@ def intelligent_chat():
             "success": False,
             "message": str(error)
         }), 503
-    except Exception:
-        logger.exception("Intelligent chat request failed")
+    except Exception as error:
+        logger.warning(
+            "Intelligent chat request failed (%s)",
+            type(error).__name__,
+        )
         return jsonify({
             "success": False,
             "message": (

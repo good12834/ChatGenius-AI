@@ -1,11 +1,30 @@
 import json
 import logging
 import os
+import time
+from dataclasses import replace
 
 import requests
 from flask import current_app, has_app_context
 
 from app.services.gemini_service import GeminiProviderError, create_client
+from app.services.provider_resilience import (
+    CATEGORY_EMPTY_RESPONSE,
+    CATEGORY_STREAM_INTERRUPTED,
+    OPERATION_CHAT,
+    OPERATION_STREAM,
+    PROVIDER_GEMINI,
+    PROVIDER_OLLAMA,
+    ProviderCallError,
+    classify_http_failure,
+    classify_provider_failure,
+    get_registry,
+    get_timeout_policy,
+    make_failure,
+    resolve_gemini_timeout_ms,
+    resolve_ollama_timeout_seconds,
+    retry_after_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,83 +77,8 @@ class ChatResponseService:
     def _ollama_options(self):
         return {"num_ctx": self.ollama_context_length}
 
-    def ask_ollama(self, message, history=None):
-        """Generate a response using Ollama (local AI)."""
-        messages = []
-        for item in history or []:
-            if item.get("role") in ("user", "assistant"):
-                messages.append({
-                    "role": item["role"],
-                    "content": item["content"]
-                })
-        messages.append({
-            "role": "user",
-            "content": message
-        })
-
-        try:
-            response = requests.post(
-                f"{self.ollama_url}/api/chat",
-                json={
-                    "model": self.ollama_model,
-                    "messages": messages,
-                    "stream": False,
-                    "options": self._ollama_options(),
-                },
-                timeout=self.ollama_timeout,
-            )
-            if response.status_code != 200:
-                logger.warning(
-                    "Ollama chat request failed with status %s",
-                    response.status_code,
-                )
-                return ""
-            data = response.json()
-            message = data.get("message") or {}
-            if not isinstance(message, dict):
-                return ""
-            return message.get("content", "") or ""
-        except Exception:
-            logger.warning(
-                "Ollama chat request failed", exc_info=True
-            )
-            return ""
-
-    def ask_gemini(self, message, history=None):
-        """Generate a response using Gemini (cloud AI)."""
-        if not self.gemini_api_key:
-            return ""
-
-        try:
-            client = create_client(
-                self.gemini_api_key, self.gemini_timeout_ms
-            )
-
-            gemini_messages = []
-            for item in history or []:
-                if item.get("role") in ("user", "assistant"):
-                    gemini_messages.append({
-                        "role": item["role"],
-                        "parts": [{"text": item["content"]}]
-                    })
-            gemini_messages.append({
-                "role": "user",
-                "parts": [{"text": message}]
-            })
-
-            response = client.models.generate_content(
-                model=self.gemini_model,
-                contents=gemini_messages
-            )
-            return response.text or ""
-        except Exception as error:
-            logger.warning(
-                "Gemini request failed (%s)", type(error).__name__
-            )
-            return ""
-
-    def stream_ollama(self, message, history=None):
-        """Stream text chunks from Ollama (local AI)."""
+    @staticmethod
+    def _history_messages(message, history):
         messages = []
         for item in history or []:
             if item.get("role") in ("user", "assistant"):
@@ -142,55 +86,336 @@ class ChatResponseService:
                     "role": item["role"],
                     "content": item["content"],
                 })
-        messages.append({
+        messages.append({"role": "user", "content": message})
+        return messages
+
+    def ask_ollama(self, message, history=None):
+        """Generate a response using Ollama (local AI)."""
+        messages = self._history_messages(message, history)
+        registry = get_registry()
+        retries_used = 0
+        timeout = resolve_ollama_timeout_seconds(OPERATION_CHAT)
+
+        while True:
+            denied = registry.before_call(PROVIDER_OLLAMA, OPERATION_CHAT)
+            if denied is not None:
+                logger.warning(
+                    "Ollama chat blocked by circuit breaker (category=%s)",
+                    denied.category,
+                )
+                return ""
+
+            started = time.monotonic()
+            try:
+                response = requests.post(
+                    f"{self.ollama_url}/api/chat",
+                    json={
+                        "model": self.ollama_model,
+                        "messages": messages,
+                        "stream": False,
+                        "options": self._ollama_options(),
+                    },
+                    timeout=timeout,
+                )
+                if response.status_code != 200:
+                    info = classify_http_failure(
+                        PROVIDER_OLLAMA,
+                        response.status_code,
+                        body=getattr(response, "text", "") or "",
+                        headers=getattr(response, "headers", None),
+                        operation=OPERATION_CHAT,
+                    )
+                    registry.record_failure(
+                        PROVIDER_OLLAMA,
+                        info,
+                        latency_ms=(time.monotonic() - started) * 1000,
+                    )
+                    logger.warning(
+                        "Ollama chat request failed with status %s "
+                        "(category=%s)",
+                        response.status_code,
+                        info.category,
+                    )
+                    if retry_after_failure(
+                        PROVIDER_OLLAMA, info, retries_used
+                    ):
+                        retries_used += 1
+                        continue
+                    return ""
+                data = response.json()
+                payload = data.get("message") or {}
+                if not isinstance(payload, dict):
+                    return ""
+                content = payload.get("content", "") or ""
+                if not content.strip():
+                    info = make_failure(
+                        PROVIDER_OLLAMA,
+                        CATEGORY_EMPTY_RESPONSE,
+                        OPERATION_CHAT,
+                    )
+                    registry.record_failure(PROVIDER_OLLAMA, info)
+                    logger.warning(
+                        "Ollama chat returned an empty response "
+                        "(category=%s)",
+                        info.category,
+                    )
+                    return ""
+                registry.record_success(
+                    PROVIDER_OLLAMA,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                    operation=OPERATION_CHAT,
+                )
+                return content
+            except Exception as error:
+                info = classify_provider_failure(
+                    PROVIDER_OLLAMA,
+                    error,
+                    operation=OPERATION_CHAT,
+                )
+                registry.record_failure(
+                    PROVIDER_OLLAMA,
+                    info,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                )
+                logger.warning(
+                    "Ollama chat request failed (%s, category=%s)",
+                    type(error).__name__,
+                    info.category,
+                )
+                if retry_after_failure(PROVIDER_OLLAMA, info, retries_used):
+                    retries_used += 1
+                    continue
+                return ""
+
+    def ask_gemini(self, message, history=None):
+        """Generate a response using Gemini (cloud AI)."""
+        if not self.gemini_api_key:
+            return ""
+
+        gemini_messages = []
+        for item in history or []:
+            if item.get("role") in ("user", "assistant"):
+                gemini_messages.append({
+                    "role": item["role"],
+                    "parts": [{"text": item["content"]}],
+                })
+        gemini_messages.append({
             "role": "user",
-            "content": message,
+            "parts": [{"text": message}],
         })
 
-        response = requests.post(
-            f"{self.ollama_url}/api/chat",
-            json={
-                "model": self.ollama_model,
-                "messages": messages,
-                "stream": True,
-                "options": self._ollama_options(),
-            },
-            stream=True,
-            timeout=(10, max(300, self.ollama_timeout)),
-        )
-        response.raise_for_status()
-        try:
-            for line in response.iter_lines():
-                if not line:
-                    continue
-                try:
-                    data = line.decode("utf-8").strip()
-                except UnicodeDecodeError:
-                    continue
-                if not data:
-                    continue
-                # Ollama's native API streams NDJSON (one JSON object per
-                # line). Tolerate SSE-framed proxies that prefix "data:".
-                if data.startswith("data:"):
-                    data = data[len("data:"):].strip()
-                if not data:
-                    continue
-                try:
-                    chunk = json.loads(data)
-                except ValueError:
-                    continue
-                message_obj = chunk.get("message") or {}
-                content = (
-                    message_obj.get("content")
-                    if isinstance(message_obj, dict)
-                    else None
+        registry = get_registry()
+        retries_used = 0
+        timeout_ms = resolve_gemini_timeout_ms(OPERATION_CHAT)
+
+        while True:
+            denied = registry.before_call(PROVIDER_GEMINI, OPERATION_CHAT)
+            if denied is not None:
+                logger.warning(
+                    "Gemini request blocked by circuit breaker "
+                    "(category=%s)",
+                    denied.category,
                 )
-                if content:
-                    yield content
-                if chunk.get("done"):
-                    break
-        finally:
-            response.close()
+                return ""
+
+            started = time.monotonic()
+            try:
+                client = create_client(
+                    self.gemini_api_key, timeout_ms
+                )
+                response = client.models.generate_content(
+                    model=self.gemini_model,
+                    contents=gemini_messages,
+                )
+                content = response.text or ""
+                if not content.strip():
+                    info = make_failure(
+                        PROVIDER_GEMINI,
+                        CATEGORY_EMPTY_RESPONSE,
+                        OPERATION_CHAT,
+                    )
+                    registry.record_failure(PROVIDER_GEMINI, info)
+                    logger.warning(
+                        "Gemini request returned an empty response "
+                        "(category=%s)",
+                        info.category,
+                    )
+                    return ""
+                registry.record_success(
+                    PROVIDER_GEMINI,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                    operation=OPERATION_CHAT,
+                )
+                return content
+            except Exception as error:
+                info = classify_provider_failure(
+                    PROVIDER_GEMINI,
+                    error,
+                    operation=OPERATION_CHAT,
+                )
+                registry.record_failure(
+                    PROVIDER_GEMINI,
+                    info,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                )
+                logger.warning(
+                    "Gemini request failed (%s, category=%s)",
+                    type(error).__name__,
+                    info.category,
+                )
+                if retry_after_failure(
+                    PROVIDER_GEMINI, info, retries_used
+                ):
+                    retries_used += 1
+                    continue
+                return ""
+
+    def stream_ollama(self, message, history=None):
+        """Stream text chunks from Ollama (local AI)."""
+        messages = self._history_messages(message, history)
+        registry = get_registry()
+        retries_used = 0
+        timeout_policy = get_timeout_policy(
+            PROVIDER_OLLAMA, OPERATION_STREAM
+        )
+        timeout = (
+            timeout_policy.connect_timeout_seconds,
+            timeout_policy.total_timeout_seconds,
+        )
+
+        while True:
+            denied = registry.before_call(PROVIDER_OLLAMA, OPERATION_STREAM)
+            if denied is not None:
+                failure = replace(
+                    denied,
+                    public_message="Ollama is temporarily unavailable.",
+                )
+                logger.warning(
+                    "Ollama stream blocked by circuit breaker "
+                    "(category=%s)",
+                    failure.category,
+                )
+                raise ProviderCallError(failure)
+
+            started = time.monotonic()
+            emitted = False
+            response = None
+            try:
+                response = requests.post(
+                    f"{self.ollama_url}/api/chat",
+                    json={
+                        "model": self.ollama_model,
+                        "messages": messages,
+                        "stream": True,
+                        "options": self._ollama_options(),
+                    },
+                    stream=True,
+                    timeout=timeout,
+                )
+                if response.status_code != 200:
+                    info = classify_http_failure(
+                        PROVIDER_OLLAMA,
+                        response.status_code,
+                        body=getattr(response, "text", "") or "",
+                        headers=getattr(response, "headers", None),
+                        operation=OPERATION_STREAM,
+                    )
+                    registry.record_failure(
+                        PROVIDER_OLLAMA,
+                        info,
+                        latency_ms=(time.monotonic() - started) * 1000,
+                    )
+                    logger.warning(
+                        "Ollama stream request failed with status %s "
+                        "(category=%s)",
+                        response.status_code,
+                        info.category,
+                    )
+                    if retry_after_failure(
+                        PROVIDER_OLLAMA, info, retries_used
+                    ):
+                        retries_used += 1
+                        continue
+                    raise ProviderCallError(info)
+
+                response.raise_for_status()
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    try:
+                        data = line.decode("utf-8").strip()
+                    except UnicodeDecodeError:
+                        continue
+                    if not data:
+                        continue
+                    # Ollama's native API streams NDJSON (one JSON object per
+                    # line). Tolerate SSE-framed proxies that prefix "data:".
+                    if data.startswith("data:"):
+                        data = data[len("data:"):].strip()
+                    if not data:
+                        continue
+                    try:
+                        chunk = json.loads(data)
+                    except ValueError:
+                        continue
+                    message_obj = chunk.get("message") or {}
+                    content = (
+                        message_obj.get("content")
+                        if isinstance(message_obj, dict)
+                        else None
+                    )
+                    if content:
+                        emitted = True
+                        yield content
+                    if chunk.get("done"):
+                        break
+                registry.record_success(
+                    PROVIDER_OLLAMA,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                    operation=OPERATION_STREAM,
+                )
+                return
+            except ProviderCallError:
+                raise
+            except Exception as error:
+                info = classify_provider_failure(
+                    PROVIDER_OLLAMA,
+                    error,
+                    operation=OPERATION_STREAM,
+                    partial=emitted,
+                )
+                if emitted:
+                    info = replace(
+                        info,
+                        category=CATEGORY_STREAM_INTERRUPTED,
+                        public_message="Ollama stream was interrupted.",
+                        retryable=False,
+                        model_failover=False,
+                        fallback_eligible=False,
+                        partial=True,
+                    )
+                registry.record_failure(
+                    PROVIDER_OLLAMA,
+                    info,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                )
+                logger.warning(
+                    "Ollama stream request failed (%s, category=%s)",
+                    type(error).__name__,
+                    info.category,
+                )
+                if not emitted and retry_after_failure(
+                    PROVIDER_OLLAMA, info, retries_used
+                ):
+                    retries_used += 1
+                    continue
+                raise ProviderCallError(info) from None
+            finally:
+                if response is not None:
+                    try:
+                        response.close()
+                    except Exception:
+                        pass
 
     def stream_gemini(self, message, history=None):
         """Stream text chunks from Gemini (cloud AI)."""
@@ -208,31 +433,93 @@ Previous conversation:{history_text}
 Current question:{message}
 Answer clearly and accurately."""
 
-        emitted = False
-        try:
-            client = create_client(
-                self.gemini_api_key, self.gemini_timeout_ms
-            )
-            stream = client.models.generate_content_stream(
-                model=self.gemini_model,
-                contents=prompt,
-            )
-            for chunk in stream:
-                text = getattr(chunk, "text", None)
-                if text:
-                    emitted = True
-                    yield text
-        except Exception as error:
-            logger.warning(
-                "Gemini stream request failed (%s)", type(error).__name__
-            )
-            if emitted:
+        registry = get_registry()
+        retries_used = 0
+        timeout_ms = resolve_gemini_timeout_ms(OPERATION_CHAT)
+
+        while True:
+            denied = registry.before_call(PROVIDER_GEMINI, OPERATION_STREAM)
+            if denied is not None:
+                failure = replace(
+                    denied,
+                    public_message="Gemini is temporarily unavailable.",
+                )
+                logger.warning(
+                    "Gemini stream blocked by circuit breaker "
+                    "(category=%s)",
+                    failure.category,
+                )
                 raise GeminiProviderError(
-                    "Gemini stream was interrupted."
+                    "Gemini is temporarily unavailable.",
+                    failure=failure,
                 ) from None
-            raise GeminiProviderError(
-                "Gemini is temporarily unavailable."
-            ) from None
+
+            started = time.monotonic()
+            emitted = False
+            try:
+                client = create_client(
+                    self.gemini_api_key, timeout_ms
+                )
+                stream = client.models.generate_content_stream(
+                    model=self.gemini_model,
+                    contents=prompt,
+                )
+                for chunk in stream:
+                    text = getattr(chunk, "text", None)
+                    if text:
+                        emitted = True
+                        yield text
+                registry.record_success(
+                    PROVIDER_GEMINI,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                    operation=OPERATION_STREAM,
+                )
+                return
+            except Exception as error:
+                info = classify_provider_failure(
+                    PROVIDER_GEMINI,
+                    error,
+                    operation=OPERATION_STREAM,
+                    partial=emitted,
+                )
+                if emitted:
+                    info = replace(
+                        info,
+                        category=CATEGORY_STREAM_INTERRUPTED,
+                        public_message="Gemini stream was interrupted.",
+                        retryable=False,
+                        model_failover=False,
+                        fallback_eligible=False,
+                        partial=True,
+                    )
+                registry.record_failure(
+                    PROVIDER_GEMINI,
+                    info,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                )
+                logger.warning(
+                    "Gemini stream request failed (%s, category=%s)",
+                    type(error).__name__,
+                    info.category,
+                )
+                if emitted:
+                    raise GeminiProviderError(
+                        "Gemini stream was interrupted.",
+                        failure=info,
+                    ) from None
+                if retry_after_failure(
+                    PROVIDER_GEMINI, info, retries_used
+                ):
+                    retries_used += 1
+                    continue
+                failure = replace(
+                    info,
+                    public_message="Gemini is temporarily unavailable.",
+                )
+                raise GeminiProviderError(
+                    "Gemini is temporarily unavailable.",
+                    failure=failure,
+                ) from None
 
     def stream_generate(self, message, provider="auto", history=None):
         """Return (selected_provider, generator) for streaming.

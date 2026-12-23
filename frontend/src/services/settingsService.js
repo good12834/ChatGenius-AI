@@ -57,3 +57,8 @@ export async function updateSettings(updates) {
   const response = await api.patch("/settings", payload);
   return response.data.settings || {};
 }
+
+export async function getProviderReliability() {
+  const response = await api.get("/health/providers");
+  return response.data || {};
+}

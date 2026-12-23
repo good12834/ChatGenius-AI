@@ -376,6 +376,45 @@ class Config:
     )
     AI_REQUEST_TIMEOUT = int(os.getenv("AI_REQUEST_TIMEOUT", "240"))
 
+    # Phase 12.7.4 provider resilience. Explicit timeout overrides default to
+    # 0 ("defer to the legacy provider-specific timeout above").
+    PROVIDER_TIMEOUT_GEMINI_MS = int(
+        os.getenv("PROVIDER_TIMEOUT_GEMINI_MS", "0") or 0
+    )
+    PROVIDER_TIMEOUT_GEMINI_RESEARCH_MS = int(
+        os.getenv("PROVIDER_TIMEOUT_GEMINI_RESEARCH_MS", "0") or 0
+    )
+    PROVIDER_TIMEOUT_OLLAMA_SECONDS = int(
+        os.getenv("PROVIDER_TIMEOUT_OLLAMA_SECONDS", "0") or 0
+    )
+    PROVIDER_TIMEOUT_OLLAMA_CONNECT_SECONDS = float(
+        os.getenv("PROVIDER_TIMEOUT_OLLAMA_CONNECT_SECONDS", "10")
+    )
+    PROVIDER_RETRY_ENABLED = (
+        os.getenv("PROVIDER_RETRY_ENABLED", "true").lower() == "true"
+    )
+    PROVIDER_RETRY_MAX_RETRIES = int(
+        os.getenv("PROVIDER_RETRY_MAX_RETRIES", "1")
+    )
+    PROVIDER_RETRY_BASE_DELAY_MS = int(
+        os.getenv("PROVIDER_RETRY_BASE_DELAY_MS", "150")
+    )
+    PROVIDER_RETRY_MAX_DELAY_MS = int(
+        os.getenv("PROVIDER_RETRY_MAX_DELAY_MS", "1000")
+    )
+    PROVIDER_RETRY_JITTER = float(
+        os.getenv("PROVIDER_RETRY_JITTER", "0.2")
+    )
+    PROVIDER_RETRY_AFTER_MAX_SECONDS = float(
+        os.getenv("PROVIDER_RETRY_AFTER_MAX_SECONDS", "5")
+    )
+    PROVIDER_CIRCUIT_FAILURE_THRESHOLD = int(
+        os.getenv("PROVIDER_CIRCUIT_FAILURE_THRESHOLD", "3")
+    )
+    PROVIDER_CIRCUIT_COOLDOWN_SECONDS = float(
+        os.getenv("PROVIDER_CIRCUIT_COOLDOWN_SECONDS", "30")
+    )
+
     # Phase 7.10.7 — Advanced File Intelligence & Multimodal AI
     FILE_INTELLIGENCE_ENABLED = (
         os.getenv("FILE_INTELLIGENCE_ENABLED", "true").lower() == "true"

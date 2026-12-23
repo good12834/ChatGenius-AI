@@ -403,9 +403,14 @@ def _build_sse_response(
 
             raise
 
-        except Exception:
+        except Exception as error:
             db.session.rollback()
             partial_text = "".join(chunks)
+            logger.warning(
+                "Ollama stream failed for generation %s (%s)",
+                generation_id,
+                type(error).__name__,
+            )
 
             try:
                 _mark_job("failed", partial_text)
@@ -424,11 +429,16 @@ def _build_sse_response(
                     generation_id,
                 )
 
+            failure = getattr(error, "failure", None)
+            public_message = getattr(
+                failure, "public_message", None
+            ) or "AI streaming failed. Check Ollama."
             yield send_event("error", {
                 "success": False,
                 "generation_id": generation_id,
                 "job_id": generation_id,
-                "message": "AI streaming failed. Check Ollama."
+                "partial": bool(partial_text),
+                "message": public_message,
             })
 
         finally:
@@ -975,9 +985,13 @@ def edit_and_resend_message(message_id):
             model=ai_model.model_key,
             temperature=0.7
         )
-    except Exception:
+    except Exception as error:
         db.session.rollback()
-        logger.exception("Ollama failed while editing message %s", message_id)
+        logger.warning(
+            "Ollama failed while editing message %s (%s)",
+            message_id,
+            type(error).__name__,
+        )
 
         elapsed_ms = int(
             (time.perf_counter() - start_time) * 1000

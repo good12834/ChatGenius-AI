@@ -452,10 +452,11 @@ class AIFunctionCaller:
                                     "step": step + 1,
                                 },
                             )
-                except Exception:  # pragma: no cover - defensive
-                    logger.exception(
+                except Exception as error:  # pragma: no cover - defensive
+                    logger.warning(
                         "Dynamic tool selection refresh failed; keeping "
-                        "the previous selection."
+                        "the previous selection (%s).",
+                        type(error).__name__,
                     )
 
             effective_messages = self._compose_messages(
@@ -465,8 +466,11 @@ class AIFunctionCaller:
             )
             try:
                 response = self.generate_fn(effective_messages, model)
-            except Exception:
-                logger.exception("AI generation failed during function calling")
+            except Exception as error:
+                logger.warning(
+                    "AI generation failed during function calling (%s)",
+                    type(error).__name__,
+                )
                 error_message = (
                     "The AI provider could not answer during tool use. "
                     "Check that the selected AI provider is configured and "
@@ -508,25 +512,37 @@ class AIFunctionCaller:
                         if chunk:
                             full_chunks.append(chunk)
                             emit("token", {"content": chunk})
-                except Exception:
-                    logger.exception("AI streaming failed during function calling")
+                except Exception as error:
+                    # Never log raw provider exception text; partial tokens
+                    # already emitted are kept and never re-requested.
+                    logger.warning(
+                        "AI streaming failed during function calling (%s)",
+                        type(error).__name__,
+                    )
                     error_message = (
                         "The AI provider could not finish the answer. "
                         "Check that the selected AI provider is configured "
                         "and running."
                     )
+                    partial_answer = "".join(full_chunks).strip()
                     record_iteration(
                         step + 1, "error", "failed", message=error_message
                     )
                     emit(
                         "error",
-                        {"success": False, "message": error_message},
+                        {
+                            "success": False,
+                            "message": error_message,
+                            "partial": bool(partial_answer),
+                        },
                     )
                     return result_payload(
                         success=False,
                         loop_status="failed",
                         stop_reason=error_message,
                         message=error_message,
+                        partial_answer=partial_answer,
+                        partial=bool(partial_answer),
                     )
 
                 answer = "".join(full_chunks).strip() or answer_text

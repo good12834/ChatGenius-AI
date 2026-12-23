@@ -1,4 +1,6 @@
 import logging
+import time
+from dataclasses import replace
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from flask import current_app
@@ -10,7 +12,19 @@ from app.services.gemini_service import (
     cache_get,
     cache_set,
     create_client,
+    create_resilient_client,
     model_chain,
+)
+from app.services.provider_resilience import (
+    CATEGORY_EMPTY_RESPONSE,
+    CATEGORY_UNKNOWN,
+    OPERATION_RESEARCH,
+    PROVIDER_GEMINI,
+    classify_provider_failure,
+    get_registry,
+    make_failure,
+    resolve_gemini_timeout_ms,
+    retry_after_failure,
 )
 
 logger = logging.getLogger(__name__)
@@ -346,73 +360,140 @@ class ResearchService:
         if not api_key:
             raise RuntimeError("Gemini API key is not configured.")
 
+        public_message = "Gemini research is temporarily unavailable."
+
         cached = cache_get("research", prompt)
         if cached is not None:
             return {**cached, "cached": True}
 
-        timeout_ms = current_app.config.get(
-            "GEMINI_RESEARCH_TIMEOUT_MS",
-            current_app.config.get("GEMINI_TIMEOUT_MS", 60000),
-        )
+        timeout_ms = resolve_gemini_timeout_ms(OPERATION_RESEARCH)
 
-        try:
-            client = create_client(api_key, timeout_ms)
-        except Exception as error:
+        registry = get_registry()
+        denied = registry.before_call(PROVIDER_GEMINI, OPERATION_RESEARCH)
+        if denied is not None:
+            failure = replace(denied, public_message=public_message)
             logger.warning(
-                "Gemini research client initialization failed (%s)",
-                type(error).__name__,
+                "Gemini research blocked by circuit breaker "
+                "(category=%s)",
+                failure.category,
             )
             raise GeminiProviderError(
-                "Gemini research is temporarily unavailable."
+                public_message, failure=failure
             ) from None
+
+        client = create_resilient_client(
+            api_key,
+            timeout_ms,
+            operation=OPERATION_RESEARCH,
+            public_message=public_message,
+            error_logger=logger,
+            client_factory=create_client,
+        )
         config = _research_config()
         contents = f"{RESEARCH_INSTRUCTION}\n\nResearch question:\n{prompt}"
 
-        last_error = None
+        retries_used = 0
+        first_call_allowed = True
+        last_failure = None
+        stop_chain = False
+
         for model in model_chain():
-            try:
-                response = client.models.generate_content(
-                    model=model,
-                    contents=contents,
-                    config=config,
-                )
-            except Exception as error:
-                last_error = error
-                logger.warning(
-                    "Research model %s failed (%s); trying next model",
-                    model,
-                    type(error).__name__,
-                )
-                continue
+            while True:
+                if first_call_allowed:
+                    first_call_allowed = False
+                else:
+                    denied = registry.before_call(
+                        PROVIDER_GEMINI, OPERATION_RESEARCH
+                    )
+                    if denied is not None:
+                        last_failure = denied
+                        stop_chain = True
+                        break
 
-            answer = (getattr(response, "text", None) or "").strip()
-            if not answer:
-                logger.warning(
-                    "Research model %s returned an empty response; "
-                    "trying next model",
-                    model,
+                started = time.monotonic()
+                try:
+                    response = client.models.generate_content(
+                        model=model,
+                        contents=contents,
+                        config=config,
+                    )
+                except Exception as error:
+                    info = classify_provider_failure(
+                        PROVIDER_GEMINI,
+                        error,
+                        operation=OPERATION_RESEARCH,
+                    )
+                    registry.record_failure(
+                        PROVIDER_GEMINI,
+                        info,
+                        latency_ms=(time.monotonic() - started) * 1000,
+                    )
+                    last_failure = info
+                    logger.warning(
+                        "Research model %s failed (%s, category=%s); "
+                        "trying next attempt",
+                        model,
+                        type(error).__name__,
+                        info.category,
+                    )
+                    if retry_after_failure(
+                        PROVIDER_GEMINI, info, retries_used
+                    ):
+                        retries_used += 1
+                        continue
+                    if not info.model_failover:
+                        stop_chain = True
+                    break
+
+                registry.record_success(
+                    PROVIDER_GEMINI,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                    operation=OPERATION_RESEARCH,
                 )
-                continue
+                answer = (getattr(response, "text", None) or "").strip()
+                if not answer:
+                    info = make_failure(
+                        PROVIDER_GEMINI,
+                        CATEGORY_EMPTY_RESPONSE,
+                        OPERATION_RESEARCH,
+                    )
+                    registry.record_failure(PROVIDER_GEMINI, info)
+                    last_failure = info
+                    logger.warning(
+                        "Research model %s returned an empty response; "
+                        "trying next model",
+                        model,
+                    )
+                    break
 
-            candidates = getattr(response, "candidates", None) or []
-            metadata = (
-                getattr(candidates[0], "grounding_metadata", None)
-                if candidates
-                else None
-            )
+                candidates = getattr(response, "candidates", None) or []
+                metadata = (
+                    getattr(candidates[0], "grounding_metadata", None)
+                    if candidates
+                    else None
+                )
 
-            result = ResearchService._build_result(answer, model, metadata)
-            cache_set("research", prompt, result)
-            return {**result, "cached": False}
+                result = ResearchService._build_result(answer, model, metadata)
+                cache_set("research", prompt, result)
+                return {**result, "cached": False}
+
+            if stop_chain:
+                break
 
         # Never expose provider error details to the frontend or logs.
+        if last_failure is None:
+            last_failure = make_failure(
+                PROVIDER_GEMINI,
+                CATEGORY_UNKNOWN,
+                OPERATION_RESEARCH,
+                public_message=public_message,
+            )
+        failure = replace(last_failure, public_message=public_message)
         logger.warning(
-            "Research failed on every model (%s)",
-            type(last_error).__name__ if last_error else "UnknownError",
+            "Research failed on every model (category=%s)",
+            failure.category,
         )
-        raise GeminiProviderError(
-            "Gemini research is temporarily unavailable."
-        ) from None
+        raise GeminiProviderError(public_message, failure=failure) from None
 
     @staticmethod
     def as_research_report(result, verification_status):

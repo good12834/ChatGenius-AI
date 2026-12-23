@@ -75,6 +75,10 @@ def create_app():
     jwt.init_app(app)
     limiter.init_app(app)
 
+    # Phase 12.7.4: app-local provider circuit breakers and health counters.
+    from app.services.provider_resilience import init_provider_resilience
+    init_provider_resilience(app)
+
     # Import models so migrations can discover them.
     from app import models as _models  # noqa: F401
     from app.models import TokenBlocklist

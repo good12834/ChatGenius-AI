@@ -7,11 +7,11 @@ from flask import current_app
 from app.extensions import db
 from app.agents.ai_router import UnifiedAIRouter
 from app.agents.orchestrator import AgentOrchestrator
+from app.agents.provider_runtime import ProviderRuntime
 from app.agents.query_classifier import QueryClassifier
 from app.models import UserSettings
 from app.services import ollama_service
 from app.services.conversation_service import ConversationService
-from app.services.gemini_service import GeminiService
 from app.services.memory_service import build_context_messages
 from app.services.response_service import ResponseService
 from app.services.tool_registry import ToolRegistry
@@ -159,7 +159,12 @@ class ChatOrchestrator:
 
         try:
             result = UnifiedAIRouter.generate(
-                message, requested_model, context=context
+                message,
+                requested_model,
+                context=context,
+                allow_fallback=(
+                    (requested_model or "auto").strip().lower() == "auto"
+                ),
             )
         except Exception:
             elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -345,11 +350,15 @@ class ChatOrchestrator:
 
             provider = classification["provider"]
             intent = classification.get("intent")
+            allow_fallback = mapped_mode == "auto"
 
             if classification.get("web_search"):
                 try:
                     result = UnifiedAIRouter.generate(
-                        message, requested_model, context=context
+                        message,
+                        requested_model,
+                        context=context,
+                        allow_fallback=allow_fallback,
                     )
                 except Exception as error:
                     elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -460,50 +469,39 @@ class ChatOrchestrator:
                 *history_messages,
             ]
 
+            runtime = ProviderRuntime()
+            effective_provider = provider
+            stream_meta = {}
+
             def _generate_messages(msgs, mdl):
                 """Non-streaming generation used to decide on tool calls."""
-                if provider == "ollama":
-                    response = ollama_service.client.chat(
-                        model=mdl,
-                        messages=msgs,
-                        options=ollama_service._build_options(0.7),
-                        stream=False,
-                    )
-                    content = (
-                        getattr(getattr(response, "message", None), "content", None)
-                        or ""
-                    )
-                    return {
-                        "content": content,
-                        "provider": "ollama",
-                        "model": mdl,
-                    }
-                prompt = "\n".join(
-                    f"{m.get('role', 'user').upper()}: {m.get('content', '')}"
-                    for m in msgs
+                nonlocal effective_provider
+                response = runtime.generate_messages(
+                    msgs,
+                    provider=effective_provider,
+                    model=mdl,
+                    allow_fallback=allow_fallback,
                 )
-                result = GeminiService.generate_response(prompt)
-                return {
-                    "content": result.get("answer", ""),
-                    "provider": "gemini",
-                    "model": result.get("model", mdl),
-                }
+                if response.get("provider") == "ollama" and provider == "gemini":
+                    effective_provider = "ollama"
+                    stream_meta["provider"] = "ollama"
+                    stream_meta["fallback_from"] = response.get(
+                        "fallback_from"
+                    )
+                    stream_meta["fallback_reason"] = response.get(
+                        "fallback_reason"
+                    )
+                return response
 
             def _stream_messages(msgs, mdl):
                 """Stream text chunks for the final answer."""
-                if provider == "ollama":
-                    yield from ollama_service.stream_response(
-                        messages=msgs,
-                        model=mdl,
-                    )
-                    return
-                prompt = "\n".join(
-                    f"{m.get('role', 'user').upper()}: {m.get('content', '')}"
-                    for m in msgs
+                yield from runtime.stream_messages(
+                    msgs,
+                    provider=effective_provider,
+                    model=mdl,
+                    allow_fallback=allow_fallback,
+                    state=stream_meta,
                 )
-                # Gemini stream yields (model, text_chunk) tuples; extract just the text
-                for model_name, text in GeminiService.stream_response(prompt):
-                    yield text
 
             # Run the AI function calling loop synchronously so tool events
             # (running -> completed/failed) are resolved before the final
@@ -539,17 +537,49 @@ class ChatOrchestrator:
                     continue
                 yield event_name, payload
 
+            if stream_meta.get("provider"):
+                result = {
+                    **result,
+                    "provider": stream_meta["provider"],
+                }
+            if stream_meta.get("fallback_from"):
+                result = {
+                    **result,
+                    "fallback_from": stream_meta["fallback_from"],
+                    "fallback_reason": stream_meta.get("fallback_reason"),
+                }
+
             if not result.get("success"):
                 elapsed_ms = int((time.perf_counter() - started) * 1000)
                 ConversationService.log_failure(
                     user.id, conversation_id, provider, elapsed_ms
                 )
-                yield "error", {
-                    "success": False,
-                    "message": result.get(
-                        "message", "Tool use could not produce an answer."
-                    ),
-                }
+                partial_answer = (result.get("partial_answer") or "").strip()
+                if partial_answer:
+                    # Preserve tokens already delivered to the client; never
+                    # regenerate or append a second partial stream.
+                    try:
+                        ConversationService.save_assistant(
+                            conversation=turn["conversation"],
+                            answer=partial_answer,
+                            provider=result.get("provider", provider),
+                            model_name=result.get("model", model_name),
+                            elapsed_ms=elapsed_ms,
+                        )
+                    except Exception:  # pragma: no cover - defensive
+                        pass
+                if not any(
+                    event_name == "error"
+                    for event_name, _ in pending_events
+                ):
+                    yield "error", {
+                        "success": False,
+                        "message": result.get(
+                            "message",
+                            "Tool use could not produce an answer.",
+                        ),
+                        "partial": bool(partial_answer),
+                    }
                 return
 
             answer = (result.get("answer") or "").strip()

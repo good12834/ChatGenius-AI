@@ -1,6 +1,8 @@
 from flask import Blueprint, jsonify
+from flask_jwt_extended import jwt_required
 from sqlalchemy import text
 from app.extensions import db
+from app.services.provider_resilience import get_reliability_snapshot
 
 health_bp = Blueprint("health", __name__)
 
@@ -25,3 +27,11 @@ def health_check():
             "database": "disconnected",
             "status": "degraded"
         }), 503
+
+
+@health_bp.route("/health/providers", methods=["GET"])
+@jwt_required()
+def provider_health():
+    """Sanitized provider reliability snapshot for the settings dashboard."""
+    snapshot = get_reliability_snapshot()
+    return jsonify({"success": True, **snapshot}), 200

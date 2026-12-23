@@ -1,9 +1,23 @@
 import logging
 import threading
 import time
+from dataclasses import replace
 
 from flask import current_app
 from google import genai
+
+from app.services.provider_resilience import (
+    CATEGORY_EMPTY_RESPONSE,
+    OPERATION_CHAT,
+    OPERATION_STREAM,
+    PROVIDER_GEMINI,
+    classify_provider_failure,
+    get_registry,
+    get_retry_policy,
+    make_failure,
+    resolve_gemini_timeout_ms,
+    retry_after_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +32,16 @@ _cache_lock = threading.Lock()
 
 class GeminiProviderError(RuntimeError):
     """The Gemini API could not generate a response."""
+
+    def __init__(self, message, failure=None):
+        self.failure = failure
+        super().__init__(message)
+
+
+def _gemini_error(message, failure=None):
+    if failure is not None:
+        failure = replace(failure, public_message=message)
+    return GeminiProviderError(message, failure=failure)
 
 
 def cache_get(kind, prompt):
@@ -40,6 +64,56 @@ def cache_get(kind, prompt):
             return None
 
         return dict(value)
+
+
+def create_resilient_client(
+    api_key,
+    timeout_ms,
+    *,
+    operation,
+    public_message,
+    error_logger=None,
+    client_factory=None,
+):
+    """Create a Gemini client with bounded retry and sanitized failures."""
+    registry = get_registry()
+    active_logger = error_logger or logger
+    factory = client_factory or create_client
+    retries_used = 0
+    while True:
+        started = time.monotonic()
+        try:
+            return factory(api_key, timeout_ms)
+        except Exception as error:
+            info = classify_provider_failure(
+                PROVIDER_GEMINI, error, operation=operation
+            )
+            registry.record_failure(
+                PROVIDER_GEMINI,
+                info,
+                latency_ms=(time.monotonic() - started) * 1000,
+            )
+            active_logger.warning(
+                "Gemini client initialization failed (%s, category=%s)",
+                type(error).__name__,
+                info.category,
+            )
+            if retry_after_failure(PROVIDER_GEMINI, info, retries_used):
+                retries_used += 1
+                denied = registry.before_call(PROVIDER_GEMINI, operation)
+                if denied is not None:
+                    active_logger.warning(
+                        "Gemini client initialization blocked by circuit "
+                        "breaker (category=%s)",
+                        denied.category,
+                    )
+                    denied = replace(denied, public_message=public_message)
+                    raise GeminiProviderError(
+                        public_message, failure=denied
+                    ) from None
+                continue
+            failure = replace(info, public_message=public_message)
+            raise GeminiProviderError(public_message, failure=failure) from None
 
 
 def cache_set(kind, prompt, value):
@@ -116,62 +190,119 @@ class GeminiService:
         if not api_key:
             raise RuntimeError("Gemini API key is not configured.")
 
-        timeout_ms = current_app.config.get("GEMINI_TIMEOUT_MS", 15000)
-
-        try:
-            client = create_client(api_key, timeout_ms)
-        except Exception as error:
-            logger.warning(
-                "Gemini client initialization failed (%s)",
-                type(error).__name__,
+        timeout_ms = resolve_gemini_timeout_ms(OPERATION_CHAT)
+        registry = get_registry()
+        denied = registry.before_call(PROVIDER_GEMINI, OPERATION_CHAT)
+        if denied is not None:
+            failure = replace(
+                denied,
+                public_message="Gemini is temporarily unavailable.",
             )
-            raise GeminiProviderError(
-                "Gemini is temporarily unavailable."
+            logger.warning(
+                "Gemini generation blocked by circuit breaker "
+                "(category=%s)",
+                failure.category,
+            )
+            raise _gemini_error(
+                "Gemini is temporarily unavailable.", failure
             ) from None
 
-        last_error = None
+        client = create_resilient_client(
+            api_key,
+            timeout_ms,
+            operation=OPERATION_CHAT,
+            public_message="Gemini is temporarily unavailable.",
+        )
+
+        retries_used = 0
+        first_call_allowed = True
+        last_failure = None
+        stop_chain = False
+
         for model in model_chain():
-            try:
-                response = client.models.generate_content(
-                    model=model,
-                    contents=prompt,
-                )
-            except Exception as error:
-                # A rate-limited or retired model should not fail the whole
-                # request while other models in the chain are still usable.
-                last_error = error
-                logger.warning(
-                    "Gemini model %s failed (%s); trying next model",
-                    model,
-                    type(error).__name__,
-                )
-                continue
+            while True:
+                if first_call_allowed:
+                    first_call_allowed = False
+                else:
+                    denied = registry.before_call(
+                        PROVIDER_GEMINI, OPERATION_CHAT
+                    )
+                    if denied is not None:
+                        last_failure = denied
+                        stop_chain = True
+                        break
 
-            answer = (getattr(response, "text", None) or "").strip()
-            if not answer:
-                logger.warning(
-                    "Gemini model %s returned an empty response; "
-                    "trying next model",
-                    model,
-                )
-                continue
+                started = time.monotonic()
+                try:
+                    response = client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                    )
+                except Exception as error:
+                    info = classify_provider_failure(
+                        PROVIDER_GEMINI, error, operation=OPERATION_CHAT
+                    )
+                    registry.record_failure(
+                        PROVIDER_GEMINI,
+                        info,
+                        latency_ms=(time.monotonic() - started) * 1000,
+                    )
+                    last_failure = info
+                    logger.warning(
+                        "Gemini model %s failed (%s, category=%s)",
+                        model,
+                        type(error).__name__,
+                        info.category,
+                    )
+                    if retry_after_failure(
+                        PROVIDER_GEMINI, info, retries_used
+                    ):
+                        retries_used += 1
+                        continue
+                    if not info.model_failover:
+                        stop_chain = True
+                    break
 
-            result = {
-                "success": True,
-                "provider": "gemini",
-                "model": model,
-                "answer": answer,
-            }
-            cache_set("plain", prompt, result)
-            return {**result, "cached": False}
+                registry.record_success(
+                    PROVIDER_GEMINI,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                    operation=OPERATION_CHAT,
+                )
+                answer = (getattr(response, "text", None) or "").strip()
+                if not answer:
+                    info = make_failure(
+                        PROVIDER_GEMINI,
+                        CATEGORY_EMPTY_RESPONSE,
+                        OPERATION_CHAT,
+                    )
+                    registry.record_failure(PROVIDER_GEMINI, info)
+                    last_failure = info
+                    logger.warning(
+                        "Gemini model %s returned an empty response; "
+                        "trying next model",
+                        model,
+                    )
+                    break
+
+                result = {
+                    "success": True,
+                    "provider": "gemini",
+                    "model": model,
+                    "answer": answer,
+                }
+                cache_set("plain", prompt, result)
+                return {**result, "cached": False}
+
+            if stop_chain:
+                break
 
         # Never expose provider error details to the frontend or logs.
         logger.warning(
-            "Gemini generation failed on every model (%s)",
-            type(last_error).__name__ if last_error else "UnknownError",
+            "Gemini generation failed on every model (category=%s)",
+            last_failure.category if last_failure else "unknown",
         )
-        raise GeminiProviderError(
-            "Gemini is temporarily unavailable."
+        raise _gemini_error(
+            "Gemini is temporarily unavailable.", last_failure
         ) from None
 
     @staticmethod
@@ -189,58 +320,147 @@ class GeminiService:
         if not api_key:
             raise RuntimeError("Gemini API key is not configured.")
 
-        timeout_ms = current_app.config.get("GEMINI_TIMEOUT_MS", 15000)
-        try:
-            client = create_client(api_key, timeout_ms)
-        except Exception as error:
-            logger.warning(
-                "Gemini client initialization failed (%s)",
-                type(error).__name__,
+        timeout_ms = resolve_gemini_timeout_ms(OPERATION_CHAT)
+        registry = get_registry()
+        denied = registry.before_call(PROVIDER_GEMINI, OPERATION_STREAM)
+        if denied is not None:
+            failure = replace(
+                denied,
+                public_message="Gemini is temporarily unavailable.",
             )
-            raise GeminiProviderError(
-                "Gemini is temporarily unavailable."
+            logger.warning(
+                "Gemini streaming blocked by circuit breaker "
+                "(category=%s)",
+                failure.category,
+            )
+            raise _gemini_error(
+                "Gemini is temporarily unavailable.", failure
             ) from None
 
-        last_error = None
+        client = create_resilient_client(
+            api_key,
+            timeout_ms,
+            operation=OPERATION_STREAM,
+            public_message="Gemini is temporarily unavailable.",
+        )
+
+        retries_used = 0
+        first_call_allowed = True
+        last_failure = None
+        stop_chain = False
+
         for model in model_chain():
             emitted = []
-            try:
-                stream = client.models.generate_content_stream(
-                    model=model,
-                    contents=prompt,
-                )
-                for chunk in stream:
-                    text = getattr(chunk, "text", None) or ""
-                    if text:
-                        emitted.append(text)
-                        yield model, text
-            except Exception as error:
-                if emitted:
-                    raise GeminiProviderError(
-                        "Gemini stream was interrupted."
-                    ) from None
-                last_error = error
-                logger.warning(
-                    "Gemini stream model %s failed (%s); trying next model",
-                    model,
-                    type(error).__name__,
-                )
-                continue
+            while True:
+                if first_call_allowed:
+                    first_call_allowed = False
+                else:
+                    denied = registry.before_call(
+                        PROVIDER_GEMINI, OPERATION_STREAM
+                    )
+                    if denied is not None:
+                        last_failure = denied
+                        stop_chain = True
+                        break
 
-            answer = "".join(emitted).strip()
-            if answer:
-                cache_set("plain", prompt, {
-                    "success": True,
-                    "provider": "gemini",
-                    "model": model,
-                    "answer": answer,
-                })
-                return
+                started = time.monotonic()
+                try:
+                    stream = client.models.generate_content_stream(
+                        model=model,
+                        contents=prompt,
+                    )
+                    for chunk in stream:
+                        text = getattr(chunk, "text", None) or ""
+                        if text:
+                            emitted.append(text)
+                            yield model, text
+                except Exception as error:
+                    if emitted:
+                        info = classify_provider_failure(
+                            PROVIDER_GEMINI,
+                            error,
+                            operation=OPERATION_STREAM,
+                            partial=True,
+                        )
+                        registry.record_failure(
+                            PROVIDER_GEMINI,
+                            info,
+                            latency_ms=(time.monotonic() - started) * 1000,
+                        )
+                        logger.warning(
+                            "Gemini stream model %s failed (%s, "
+                            "category=%s)",
+                            model,
+                            type(error).__name__,
+                            info.category,
+                        )
+                        raise _gemini_error(
+                            "Gemini stream was interrupted.", info
+                        ) from None
+
+                    info = classify_provider_failure(
+                        PROVIDER_GEMINI,
+                        error,
+                        operation=OPERATION_STREAM,
+                    )
+                    registry.record_failure(
+                        PROVIDER_GEMINI,
+                        info,
+                        latency_ms=(time.monotonic() - started) * 1000,
+                    )
+                    last_failure = info
+                    logger.warning(
+                        "Gemini stream model %s failed (%s, category=%s); "
+                        "trying next attempt",
+                        model,
+                        type(error).__name__,
+                        info.category,
+                    )
+                    if retry_after_failure(
+                        PROVIDER_GEMINI, info, retries_used
+                    ):
+                        retries_used += 1
+                        continue
+                    if not info.model_failover:
+                        stop_chain = True
+                    break
+
+                answer = "".join(emitted).strip()
+                if answer:
+                    registry.record_success(
+                        PROVIDER_GEMINI,
+                        latency_ms=(time.monotonic() - started) * 1000,
+                        operation=OPERATION_STREAM,
+                    )
+                    cache_set("plain", prompt, {
+                        "success": True,
+                        "provider": "gemini",
+                        "model": model,
+                        "answer": answer,
+                    })
+                    return
+
+                info = make_failure(
+                    PROVIDER_GEMINI,
+                    CATEGORY_EMPTY_RESPONSE,
+                    OPERATION_STREAM,
+                )
+                registry.record_failure(PROVIDER_GEMINI, info)
+                last_failure = info
+                logger.warning(
+                    "Gemini stream model %s returned an empty response; "
+                    "trying next model",
+                    model,
+                )
+                break
+
+            if stop_chain:
+                break
 
         logger.warning(
-            "Gemini streaming failed on every model (%s)",
-            type(last_error).__name__ if last_error else "UnknownError",
+            "Gemini streaming failed on every model (category=%s)",
+            last_failure.category if last_failure else "unknown",
         )
-        raise GeminiProviderError(
-            "Gemini is temporarily unavailable."
+        raise _gemini_error(
+            "Gemini is temporarily unavailable.", last_failure
         ) from None

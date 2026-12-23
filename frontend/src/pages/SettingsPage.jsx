@@ -1,11 +1,17 @@
 import { useState } from "react";
-import { Brain, User, ShieldCheck } from "lucide-react";
+import { Activity, Brain, User, ShieldCheck } from "lucide-react";
 import PersonalizationSettings from "../components/settings/PersonalizationSettings";
+import ProviderReliabilityPanel from "../components/settings/ProviderReliabilityPanel";
 import MemoryPanel from "../components/memory/MemoryPanel";
 
 const TABS = [
   { key: "personalization", label: "Personalization", icon: <User size={17} /> },
   { key: "memory", label: "Memory", icon: <Brain size={17} /> },
+  {
+    key: "reliability",
+    label: "Provider Reliability",
+    icon: <Activity size={17} />,
+  },
 ];
 
 export default function SettingsPage() {
@@ -51,8 +57,10 @@ export default function SettingsPage() {
       <main className="mx-auto w-full max-w-3xl px-4 py-6 space-y-6">
         {activeTab === "personalization" ? (
           <PersonalizationSettings />
-        ) : (
+        ) : activeTab === "memory" ? (
           <MemoryPanel />
+        ) : (
+          <ProviderReliabilityPanel />
         )}
       </main>
     </div>
