@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Send, Square } from "lucide-react";
+import VoiceInput from "./VoiceInput";
 
 export default function ChatInput({
   onSend,
@@ -14,6 +15,21 @@ export default function ChatInput({
   const message = isControlled ? value : internalMessage;
   const setMessage = isControlled ? onChange : setInternalMessage;
   const busy = Boolean(isLoading || sending);
+  const messageRef = useRef(message);
+  const setMessageRef = useRef(setMessage);
+
+  useEffect(() => {
+    messageRef.current = message;
+    setMessageRef.current = setMessage;
+  }, [message, setMessage]);
+
+  const handleTranscript = (transcript) => {
+    const trimmed = transcript?.trim();
+    if (!trimmed) return;
+    const current = messageRef.current;
+    const next = current.trimEnd() ? `${current.trimEnd()} ${trimmed}` : trimmed;
+    setMessageRef.current(next);
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -45,6 +61,8 @@ export default function ChatInput({
             }
           }}
         />
+
+        <VoiceInput onTranscript={handleTranscript} disabled={busy} />
 
         {busy ? (
           <button

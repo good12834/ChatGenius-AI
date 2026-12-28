@@ -101,8 +101,6 @@ class DomainClassifier:
         if task_kind == "repair":
             scores["coding"] += 1.0
             reasons.append("coding: the request is about fixing an error")
-        if task_kind == "report":
-            scores["document"] += 0.5
         if task_kind == "analysis" and "data" in scores:
             scores["data"] += 0.5
 

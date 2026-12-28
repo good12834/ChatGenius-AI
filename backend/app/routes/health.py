@@ -6,6 +6,23 @@ from app.services.provider_resilience import get_reliability_snapshot
 
 health_bp = Blueprint("health", __name__)
 
+
+@health_bp.route("/", methods=["GET"], strict_slashes=False)
+def api_root():
+    """Root API endpoint — returns basic backend information."""
+    return jsonify({
+        "success": True,
+        "message": "ChatGenius AI API",
+        "status": "running",
+        "version": "1.0.0",
+        "endpoints": {
+            "health": "/api/health",
+            "auth": "/api/auth",
+            "conversations": "/api/conversations",
+        },
+    }), 200
+
+
 @health_bp.route("/health", methods=["GET"])
 def health_check():
     try:

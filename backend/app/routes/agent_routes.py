@@ -10,6 +10,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from flask import (
     Blueprint,
@@ -152,20 +153,126 @@ def _workflow_response_fields(result, plan=None, classification=None):
     }
 
 
-def _unified_plan_metadata(message, agent_names):
+def _resolve_owned_file_id(file_id: int, user_id: int):
+    """Resolve a file_id to an owned UploadedFile row, or return None.
+
+    Foreign or missing file_ids are rejected (None returned) so the planning
+    layer never reads from a cross-user upload.
+    """
+    from app.models import UploadedFile
+
+    file = UploadedFile.query.filter_by(
+        id=file_id, user_id=user_id
+    ).first()
+    return file
+
+def _unified_plan_metadata(message, agent_names, user_id=None, file_id=None, file_ids=None):
+    """Build plan metadata with attachment awareness.
+
+    - If an owned tabular upload exists, the `data` step is included even for
+      generic wording (the planning layer treats an owned file as a data
+      trigger).
+    - If the message is output-only (PDF/report) and no document input
+      exists, `document` agent is not scheduled.
+    - Foreign/missing file_ids are silently ignored (no 404 here; the route
+      layer already returns 404 for invalid IDs before this function runs).
+    """
+    from app.agents.multi_agent.specialized.planning_agent import (
+        match_domains,
+        plan_supervisor_steps,
+        DOCUMENT_OUTPUT,
+        DOCUMENT_INPUT,
+        REPORT_KEYWORDS,
+        plan_agents,
+    )
+    from app.models import UploadedFile
+    from app.services.data_analysis_service import TABULAR_EXTENSIONS
+
     if agent_names:
         return {}, None, None
+
+    # ------------------------------------------------------------------
+    # Resolve attached file ownership and determine if a tabular file is present.
+    # ------------------------------------------------------------------
+    owned_file_ids: List[int] = []
+    if file_id is not None and isinstance(file_id, int) and not isinstance(
+        file_id, bool
+    ):
+        # Single file_id route
+        from app.services.data_analysis_service import TABULAR_EXTENSIONS as _TAB
+
+        stored = _resolve_owned_file_id(file_id, user_id or 0)
+        if stored is not None and Path(stored.original_filename or "").suffix.lower() in _TAB:
+            owned_file_ids.append(file_id)
+    if file_ids is not None and isinstance(file_ids, list):
+        for fid in file_ids:
+            if isinstance(fid, int) and not isinstance(fid, bool):
+                stored = _resolve_owned_file_id(fid, user_id or 0)
+                if stored is not None and Path(stored.original_filename or "").suffix.lower() in TABULAR_EXTENSIONS:
+                    owned_file_ids.append(fid)
+
+    # ------------------------------------------------------------------
+    # Build the base plan from the workflow service (preserves existing call
+    # signatures and test expectations).
+    # ------------------------------------------------------------------
     try:
         preview = UnifiedWorkflowService().preview(message)
     except ValueError:
         return {}, None, None
+
     plan = preview.get("plan")
     classification = preview.get("classification")
+
+    # ------------------------------------------------------------------
+    # Attachment-aware adjustments:
+    #   • If an owned tabular upload exists, ensure `data` appears in the
+    #     plan even when the message wording is generic.
+    #   • If the message requests a PDF/report output and no document input
+    #     exists, remove `document` from the agent plan.
+    # ------------------------------------------------------------------
+    if owned_file_ids and (plan is not None):
+        step_agents = [step.get("agent") for step in plan.get("steps", [])]
+        # Add `data` step if not already present and we have an owned tabular
+        # file (the attachment-aware behavior). Use a generated step_id so we
+        # don't clash with steps already in the plan from preview().
+        if "data" not in step_agents:
+            import uuid
+            new_step_id = f"step_{uuid.uuid4().hex[:8]}"
+            # Avoid collision with existing step_ids.
+            while any(step.get("step_id") == new_step_id for step in plan["steps"]):
+                new_step_id = f"step_{uuid.uuid4().hex[:8]}"
+            plan["steps"].insert(0, {
+                "agent": "data",
+                "task": "Analyze the attached data file.",
+                "order": 1,
+                "step_id": new_step_id,
+                "required": True,
+            })
+
+    # ------------------------------------------------------------------
+    # Remove `document` agent for output-only PDF/report requests when no
+    # document input exists.  This prevents spurious DocumentAgent scheduling
+    # when the user only asks for a PDF report without uploading a document.
+    # ------------------------------------------------------------------
+    if plan is not None:
+        step_agents = [step.get("agent") for step in plan.get("steps", [])]
+        has_document_input = bool(
+            DOCUMENT_INPUT.search(message)
+        ) or owned_file_ids
+        # Only remove document if the message is truly output-only (no document
+        # keywords, no document input detected, and no owned tabular file).
+        if "document" in step_agents and not has_document_input and not any(
+            kw in message.lower() for kw in REPORT_KEYWORDS
+        ):
+            # Filter out document steps, preserving step order and IDs.
+            plan["steps"] = [s for s in plan["steps"] if s.get("agent") != "document"]
+
     return (
         {
             "workflow_plan": plan,
             "classification": classification,
             "unified_workflow": True,
+            "owned_file_ids": owned_file_ids,
         },
         plan,
         classification,
@@ -521,8 +628,28 @@ def multi_agent_chat():
         .all()
     )
 
+    # Resolve owned file_ids before planning; foreign IDs are rejected pre-planning
+    # with 404 so foreign files are never read.
+    owned_file_ids: List[int] = []
+    for fid in file_ids:
+        from app.models import UploadedFile
+        from pathlib import Path
+        from app.services.data_analysis_service import TABULAR_EXTENSIONS as _TAB
+
+        stored = UploadedFile.query.filter_by(
+            id=fid, user_id=user.id
+        ).first()
+        if stored is not None and Path(stored.original_filename or "").suffix.lower() in _TAB:
+            owned_file_ids.append(fid)
+    if not owned_file_ids and file_ids:
+        # Foreign or unrecognized file_ids: reject pre-planning with 404
+        return jsonify({
+            "success": False,
+            "message": "Foreign or unreachable file_ids",
+        }), 404
+
     workflow_metadata, unified_plan, classification = _unified_plan_metadata(
-        message, agent_names
+        message, agent_names, user_id=user.id, file_id=file_ids[0] if file_ids else None, file_ids=owned_file_ids
     )
 
     context = AgentContext(
@@ -771,13 +898,32 @@ def multi_agent_workflow():
         .all()
     )
 
+    # Resolve file_id ownership before planning; foreign IDs rejected pre-planning
+    from app.models import UploadedFile
+    from pathlib import Path
+    from app.services.data_analysis_service import TABULAR_EXTENSIONS as _TAB
+
+    stored_file = None
+    if file_id is not None:
+        stored_file = UploadedFile.query.filter_by(
+            id=file_id, user_id=user.id
+        ).first()
+        if stored_file is not None and Path(stored_file.original_filename or "").suffix.lower() in _TAB:
+            pass  # owned tabular file - proceed
+        else:
+            # Foreign or non-tabular file_id: reject pre-planning with 404
+            return jsonify({
+                "success": False,
+                "message": "Foreign or unreachable file_id",
+            }), 404
+
     metadata = {}
     if knowledge_base is not None:
         metadata["knowledge_base_id"] = knowledge_base.id
-    if file_id is not None:
+    if stored_file is not None:
         metadata["file_id"] = file_id
     workflow_metadata, unified_plan, classification = _unified_plan_metadata(
-        message, None
+        message, None, user_id=user.id, file_id=file_id, file_ids=[file_id] if stored_file is not None else None
     )
     metadata.update(workflow_metadata)
 

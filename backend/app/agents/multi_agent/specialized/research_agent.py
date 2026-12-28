@@ -290,9 +290,56 @@ class ResearchAgent(BaseAgent):
         )
 
     # ------------------------------------------------------------------
+    def _extract_user_question(self, context: AgentContext) -> str:
+        """Return the original user research question from context metadata.
+
+        The full context.message may contain appended task/brief text from the
+        supervisor; pull the earliest meaningful user request from metadata when
+        available, otherwise fall back to context.message.
+        """
+        metadata = getattr(context, "metadata", {}) or {}
+        # The conversation's original user request may be stored under a key;
+        # if not, use the message's prefix before any appended analysis brief.
+        msg = context.message or ""
+        # If the message starts with a known app prefix, strip supervisor
+        # appendages (e.g. "Task: ...\n\nUser request: ...").
+        if msg.startswith("Task:"):
+            # Find the "User request:" line that follows the Task: line.
+            after_task = msg.split("\n\n", 1)[-1] if "\n\n" in msg else msg
+            user_request_part = after_task.split("\n\nUser request:", 1)[-1] if "User request:" in after_task else after_task
+            # The user request may itself contain an appended brief; take the
+            # part before any "Bounded analysis brief:" marker.
+            if "Bounded analysis brief:" in user_request_part:
+                user_request_part = user_request_part.split(
+                    "Bounded analysis brief:", 1
+                )[0]
+            return user_request_part.strip()
+        return msg.strip()
+
+    def _build_research_prompt(self, context: AgentContext) -> str:
+        """Compose the research prompt from distinguishable sections.
+
+        Returns:  Original user research question (first section)
+                  Bounded structured analysis brief (second section, if present)
+        The two sections are separated so the provider can treat them as
+        distinct inputs rather than concatenated free-form text.
+        """
+        user_question = self._extract_user_question(context)
+        metadata = getattr(context, "metadata", {}) or {}
+        analysis_brief = metadata.get("analysis_brief") or ""
+
+        parts: List[str] = []
+        if user_question:
+            parts.append(f"User research question:\n{user_question}")
+        if analysis_brief:
+            parts.append(f"Structured analysis brief:\n{analysis_brief}")
+
+        return "\n\n".join(parts)
+
     def handle(self, context: AgentContext) -> AgentResult:
         try:
-            report, provider_used = self._gather(context.message)
+            prompt = self._build_research_prompt(context)
+            report, provider_used = self._gather(prompt)
         except Exception:
             return AgentResult.failure(
                 self.name,

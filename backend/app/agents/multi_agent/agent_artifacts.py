@@ -9,13 +9,20 @@ carry bounded previews and metadata, never raw provider payloads.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Optional
 
 MAX_ARTIFACTS = 50
 MAX_ARTIFACT_SUMMARY_CHARS = 500
 MAX_ARTIFACT_COLUMNS = 30
+MAX_ARTIFACT_TOP_VALUES = 5
+MAX_ARTIFACT_WARNINGS = 5
+MAX_ARTIFACT_CHART_TITLES = 5
 MAX_ARTIFACT_ID_CHARS = 120
 MAX_ARTIFACTS_FOR_STEP = 5
+MAX_ARTIFACT_BRIEF_CHARS = 2500
+TABULAR_ANALYSIS_SCHEMA = "tabular_analysis"
+TABULAR_ANALYSIS_SCHEMA_VERSION = 1
 
 # Which downstream specialists may consume an artifact kind.
 HANDOFF_TARGETS = {
@@ -81,6 +88,174 @@ def artifact_matches_target(artifact: Dict[str, Any], target_agent: str) -> bool
     return target in handoff_targets_for(artifact.get("kind") or "")
 
 
+def _bounded_text(value: Any, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _bounded_int(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if abs(value) > 10**12:
+        return None
+    return value
+
+
+def _bounded_number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if abs(value) > 10**15:
+        return None
+    if isinstance(value, int):
+        return value
+    return round(value, 4)
+
+
+def _bounded_column_profile(column: Any) -> Optional[Dict[str, Any]]:
+    """Bounded per-column profile; never includes raw cell rows."""
+    if isinstance(column, str):
+        name = _bounded_text(column, 80)
+        if not name:
+            return None
+        return {"name": name, "type": "unknown"}
+    if not isinstance(column, dict):
+        return None
+
+    name = _bounded_text(column.get("name"), 80)
+    if not name:
+        return None
+    profile: Dict[str, Any] = {
+        "name": name,
+        "type": _bounded_text(column.get("type") or "unknown", 20)
+        or "unknown",
+    }
+    for key in ("non_empty", "missing", "unique"):
+        value = _bounded_int(column.get(key))
+        if value is not None:
+            profile[key] = value
+
+    stats = column.get("stats")
+    if isinstance(stats, dict):
+        bounded_stats: Dict[str, Any] = {}
+        for key in ("count", "min", "max", "mean", "median", "sum", "stdev"):
+            if key not in stats:
+                continue
+            value = (
+                _bounded_int(stats[key])
+                if key == "count"
+                else _bounded_number(stats[key])
+            )
+            if value is not None:
+                bounded_stats[key] = value
+        if bounded_stats:
+            profile["stats"] = bounded_stats
+
+    top_values = column.get("top_values")
+    if isinstance(top_values, (list, tuple)):
+        bounded_top = []
+        for item in top_values[:MAX_ARTIFACT_TOP_VALUES]:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                label = _bounded_text(item[0], 60)
+                count = _bounded_int(item[1])
+            elif isinstance(item, dict):
+                label = _bounded_text(
+                    item.get("value") or item.get("name"), 60
+                )
+                count = _bounded_int(item.get("count"))
+            else:
+                continue
+            if label and count is not None:
+                bounded_top.append([label, count])
+        if bounded_top:
+            profile["top_values"] = bounded_top
+
+    return profile
+
+
+def _bounded_cleaning(cleaning: Any) -> Dict[str, Any]:
+    if not isinstance(cleaning, dict):
+        return {}
+    bounded: Dict[str, Any] = {}
+    for key in (
+        "trimmed_cells",
+        "dropped_empty_rows",
+        "dropped_duplicate_rows",
+        "renamed_headers",
+    ):
+        value = _bounded_int(cleaning.get(key))
+        if value is not None:
+            bounded[key] = value
+    numeric_columns = cleaning.get("numeric_columns")
+    if isinstance(numeric_columns, list):
+        bounded["numeric_columns"] = [
+            name
+            for name in (
+                _bounded_text(item, 60)
+                for item in numeric_columns[:MAX_ARTIFACT_COLUMNS]
+            )
+            if name
+        ]
+    return bounded
+
+
+def _bounded_chart_metadata(charts: Any) -> List[Dict[str, Any]]:
+    if not isinstance(charts, list):
+        return []
+    metadata = []
+    for chart in charts:
+        if not isinstance(chart, dict):
+            continue
+        entry = {
+            "title": _bounded_text(
+                chart.get("title") or "distribution", 120
+            ),
+            "kind": _bounded_text(chart.get("kind") or "chart", 30),
+            "item_count": (
+                len(chart.get("items"))
+                if isinstance(chart.get("items"), list)
+                else 0
+            ),
+        }
+        metadata.append(entry)
+        if len(metadata) >= MAX_ARTIFACT_CHART_TITLES:
+            break
+    return metadata
+
+
+def build_tabular_analysis_schema(
+    data: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Versioned structured summary for tabular analysis handoffs."""
+    columns = []
+    raw_columns = data.get("columns")
+    if isinstance(raw_columns, list):
+        for column in raw_columns[:MAX_ARTIFACT_COLUMNS]:
+            profile = _bounded_column_profile(column)
+            if profile is not None:
+                columns.append(profile)
+
+    schema: Dict[str, Any] = {
+        "schema": TABULAR_ANALYSIS_SCHEMA,
+        "schema_version": TABULAR_ANALYSIS_SCHEMA_VERSION,
+        "columns": columns,
+    }
+    cleaning = _bounded_cleaning(data.get("cleaning"))
+    if cleaning:
+        schema["cleaning"] = cleaning
+    warnings = [
+        _bounded_text(item, 300)
+        for item in (data.get("warnings") or [])[:MAX_ARTIFACT_WARNINGS]
+        if isinstance(item, str) and item.strip()
+    ] if isinstance(data.get("warnings"), list) else []
+    if warnings:
+        schema["warnings"] = warnings
+    chart_metadata = _bounded_chart_metadata(data.get("charts"))
+    if chart_metadata:
+        schema["charts"] = chart_metadata
+    return schema
+
+
 def build_artifact(
     *,
     user_id: int,
@@ -133,7 +308,9 @@ def build_artifact(
         artifact["row_count"] = data["row_count"]
     if isinstance(data.get("column_count"), int):
         artifact["column_count"] = data["column_count"]
-    if isinstance(data.get("columns"), list):
+    if kind == "tabular_analysis":
+        artifact.update(build_tabular_analysis_schema(data))
+    elif isinstance(data.get("columns"), list):
         artifact["columns"] = [
             str(column)[:80] for column in data["columns"][:MAX_ARTIFACT_COLUMNS]
         ]
@@ -168,6 +345,171 @@ def build_artifact(
         ]
 
     return artifact
+
+
+def tabular_analysis_brief(
+    artifact: Dict[str, Any],
+    *,
+    limit: int = MAX_ARTIFACT_BRIEF_CHARS,
+) -> str:
+    """Render a bounded structured analysis brief for downstream research."""
+    if not isinstance(artifact, dict) or artifact.get("kind") != (
+        "tabular_analysis"
+    ):
+        return ""
+    limit = max(200, min(int(limit or MAX_ARTIFACT_BRIEF_CHARS), MAX_ARTIFACT_BRIEF_CHARS))
+
+    lines = [
+        "kind=tabular_analysis "
+        f"schema_version={artifact.get('schema_version', 1)}"
+    ]
+    facts = []
+    if artifact.get("file_name"):
+        facts.append(f"file={_bounded_text(artifact['file_name'], 200)}")
+    if artifact.get("format"):
+        facts.append(f"format={_bounded_text(artifact['format'], 30)}")
+    if artifact.get("row_count") is not None:
+        facts.append(f"rows={artifact['row_count']}")
+    if artifact.get("column_count") is not None:
+        facts.append(f"columns={artifact['column_count']}")
+    if facts:
+        lines.append("Dataset: " + ", ".join(facts))
+
+    columns = artifact.get("columns")
+    if isinstance(columns, list) and columns:
+        lines.append("Columns:")
+        for column in columns[:MAX_ARTIFACT_COLUMNS]:
+            if not isinstance(column, dict):
+                continue
+            parts = [
+                f"{_bounded_text(column.get('name') or '?', 80)} "
+                f"({_bounded_text(column.get('type') or 'unknown', 20)})"
+            ]
+            stats = column.get("stats")
+            if isinstance(stats, dict) and stats:
+                stat_parts = []
+                for key in (
+                    "count",
+                    "mean",
+                    "median",
+                    "min",
+                    "max",
+                    "sum",
+                    "stdev",
+                ):
+                    if key in stats and stats[key] is not None:
+                        stat_parts.append(f"{key}={stats[key]}")
+                if stat_parts:
+                    parts.append(", ".join(stat_parts))
+            counts = []
+            for key in ("non_empty", "missing", "unique"):
+                if column.get(key) is not None:
+                    counts.append(f"{key}={column[key]}")
+            if counts:
+                parts.append(" ".join(counts))
+            top_values = column.get("top_values")
+            if isinstance(top_values, list) and top_values:
+                top_parts = []
+                for item in top_values[:MAX_ARTIFACT_TOP_VALUES]:
+                    if isinstance(item, (list, tuple)) and len(item) >= 2:
+                        top_parts.append(f"{item[0]} ({item[1]})")
+                if top_parts:
+                    parts.append("top=" + ", ".join(top_parts))
+            lines.append("- " + ": ".join(parts))
+
+    cleaning = artifact.get("cleaning")
+    if isinstance(cleaning, dict) and cleaning:
+        clean_parts = []
+        for key in (
+            "trimmed_cells",
+            "dropped_empty_rows",
+            "dropped_duplicate_rows",
+            "renamed_headers",
+        ):
+            if key in cleaning:
+                clean_parts.append(f"{key}={cleaning[key]}")
+        numeric_columns = cleaning.get("numeric_columns")
+        if isinstance(numeric_columns, list) and numeric_columns:
+            clean_parts.append(
+                "numeric_columns=" + ", ".join(
+                    _bounded_text(name, 60) for name in numeric_columns[:10]
+                )
+            )
+        if clean_parts:
+            lines.append("Cleaning: " + ", ".join(clean_parts))
+
+    warnings = artifact.get("warnings")
+    if isinstance(warnings, list) and warnings:
+        lines.append(
+            "Warnings: "
+            + "; ".join(
+                _bounded_text(item, 300)
+                for item in warnings[:MAX_ARTIFACT_WARNINGS]
+                if isinstance(item, str) and item.strip()
+            )
+        )
+
+    charts = artifact.get("charts")
+    if isinstance(charts, list) and charts:
+        chart_parts = []
+        for chart in charts[:MAX_ARTIFACT_CHART_TITLES]:
+            if not isinstance(chart, dict):
+                continue
+            title = _bounded_text(
+                chart.get("title") or "distribution", 120
+            )
+            kind = _bounded_text(chart.get("kind") or "chart", 30)
+            chart_parts.append(f"{title} [{kind}]")
+        if chart_parts:
+            lines.append("Charts: " + ", ".join(chart_parts))
+
+    text = "\n".join(lines)
+    if len(text) > limit:
+        suffix = "\n[brief truncated]"
+        text = text[: max(0, limit - len(suffix))].rstrip() + suffix
+        text = text[:limit]
+    return text
+
+
+def analysis_brief_for_artifacts(
+    artifacts: Optional[List[Dict[str, Any]]],
+) -> str:
+    """Combine bounded tabular analysis briefs for a downstream step."""
+    if not isinstance(artifacts, list) or not artifacts:
+        return ""
+    tabular = [
+        artifact
+        for artifact in artifacts
+        if isinstance(artifact, dict)
+        and artifact.get("kind") == "tabular_analysis"
+    ]
+    if not tabular:
+        return ""
+    selected = tabular[:3]
+    per_limit = max(300, MAX_ARTIFACT_BRIEF_CHARS // len(selected))
+    parts = [
+        tabular_analysis_brief(artifact, limit=per_limit)
+        for artifact in selected
+    ]
+    text = "\n\n".join(part for part in parts if part)
+    if len(text) > MAX_ARTIFACT_BRIEF_CHARS:
+        suffix = "\n[brief truncated]"
+        text = (
+            text[: max(0, MAX_ARTIFACT_BRIEF_CHARS - len(suffix))].rstrip()
+            + suffix
+        )
+    return text
+
+
+def tabular_source_agents(artifacts: List[Dict[str, Any]]) -> set:
+    """Agents whose prior answer is already represented by a tabular brief."""
+    return {
+        str(artifact.get("source_agent") or "")
+        for artifact in artifacts or []
+        if isinstance(artifact, dict)
+        and artifact.get("kind") == "tabular_analysis"
+        and artifact.get("source_agent")
+    }
 
 
 def publish_artifact(context: Any, artifact: Dict[str, Any]) -> None:

@@ -1,99 +1,95 @@
-
-import { useRef, useState } from "react"
-import {
-  Paperclip,
-  Send,
-  X,
-} from "lucide-react"
+import { useEffect, useRef, useState } from "react";
+import { Send, Square } from "lucide-react";
+import VoiceInput from "./chat/VoiceInput";
 
 export default function ChatInput({
   onSend,
-  disabled = false,
+  isLoading = false,
+  sending = false,
+  onStop,
+  value,
+  onChange,
 }) {
-  const [message, setMessage] = useState("")
-  const [file, setFile] = useState(null)
-  const fileRef = useRef(null)
+  const [internalMessage, setInternalMessage] = useState("");
+  const isControlled = typeof value === "string" && typeof onChange === "function";
+  const message = isControlled ? value : internalMessage;
+  const setMessage = isControlled ? onChange : setInternalMessage;
+  const busy = Boolean(isLoading || sending);
+  const messageRef = useRef(message);
+  const setMessageRef = useRef(setMessage);
+
+  useEffect(() => {
+    messageRef.current = message;
+    setMessageRef.current = setMessage;
+  }, [message, setMessage]);
+
+  const handleTranscript = (transcript) => {
+    const trimmed = transcript?.trim();
+    if (!trimmed) return;
+    const current = messageRef.current;
+    const next = current.trimEnd() ? `${current.trimEnd()} ${trimmed}` : trimmed;
+    setMessageRef.current(next);
+  };
 
   const handleSubmit = (e) => {
-    e.preventDefault()
+    e.preventDefault();
 
-    if ((!message.trim() && !file) || disabled) return
+    const text = message.trim();
+    if (!text || busy) return;
 
-    onSend(message.trim(), file)
-
-    setMessage("")
-    setFile(null)
-
-    if (fileRef.current) {
-      fileRef.current.value = ""
-    }
-  }
+    onSend(text);
+    setMessage("");
+  };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="rounded-2xl border border-white/10 bg-[#1b1b27] p-3 shadow-xl"
-    >
-      {file && (
-        <div className="mb-2 flex items-center justify-between rounded-lg bg-white/5 p-2 text-xs">
-          <span className="truncate">{file.name}</span>
+    <div className="border-t border-slate-200 p-4 dark:border-slate-800">
+      <form
+        onSubmit={handleSubmit}
+        className="mx-auto flex max-w-3xl items-end gap-3 rounded-2xl border border-slate-300 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900"
+      >
+        <textarea
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder="Message ChatGenius AI..."
+          rows={1}
+          disabled={busy}
+          className="max-h-40 min-h-10 flex-1 resize-y bg-transparent p-2 text-slate-900 placeholder-slate-400 outline-none disabled:opacity-60 dark:text-white"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              handleSubmit(e);
+            }
+          }}
+        />
+
+        <VoiceInput onTranscript={handleTranscript} disabled={busy} />
+
+        {busy ? (
           <button
             type="button"
-            onClick={() => {
-              setFile(null)
-              fileRef.current.value = ""
-            }}
-            aria-label="Remove attachment"
+            onClick={onStop}
+            className="rounded-xl bg-red-600 p-3 text-white transition hover:bg-red-700"
+            title="Stop generating"
+            aria-label="Stop generating"
           >
-            <X size={16} />
+            <Square size={18} />
           </button>
-        </div>
-      )}
-
-      <textarea
-        value={message}
-        onChange={(e) => setMessage(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault()
-            e.currentTarget.form.requestSubmit()
-          }
-        }}
-        placeholder="Message ChatGenius AI..."
-        rows={2}
-        className="max-h-40 min-h-12 w-full resize-y bg-transparent px-2 py-2 text-sm text-white outline-none placeholder:text-gray-500"
-        disabled={disabled}
-      />
-
-      <div className="flex items-center justify-between pt-2">
-        <div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".pdf,.txt,.docx,.png,.jpg,.jpeg"
-            className="hidden"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
-          />
-
+        ) : (
           <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="rounded-lg p-2 text-gray-400 hover:bg-white/10 hover:text-white"
-            title="Attach a file"
+            type="submit"
+            disabled={!message.trim()}
+            className="rounded-xl bg-blue-600 p-3 text-white transition hover:bg-blue-700 disabled:opacity-40"
+            title="Send message"
+            aria-label="Send message"
           >
-            <Paperclip size={19} />
+            <Send size={18} />
           </button>
-        </div>
+        )}
+      </form>
 
-        <button
-          type="submit"
-          disabled={disabled || (!message.trim() && !file)}
-          className="rounded-xl bg-violet-600 p-3 text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40"
-          aria-label="Send message"
-        >
-          <Send size={18} />
-        </button>
-      </div>
-    </form>
-  )
+      <p className="mt-2 text-center text-xs text-slate-500">
+        ChatGenius AI can make mistakes. Check important information.
+      </p>
+    </div>
+  );
 }
