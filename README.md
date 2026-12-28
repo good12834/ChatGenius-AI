@@ -12,6 +12,8 @@ It consists of a **Python Flask backend** (port 5000) and a **React + Vite front
 - **Knowledge bases** — RAG over your documents with hybrid search (vector + keyword + graph reasoning) and cross-encoder re-ranking
 - **Knowledge graph** — Visualize entities and relationships extracted from your documents
 - **Deep research** — Grounded web research with cited results
+- **Multi-Agent workflows & Agent Core** — Autonomous task execution, checkpoints, tool chaining, reflection, and human-in-the-loop approvals
+
 - **Live data fallbacks** — Keyless weather (Open-Meteo) and news headlines when grounding is unavailable
 - **Voice input** — Speech-to-text in the chat UI
 - **Image generation** — Stability AI text-to-image (optional, requires API key)
@@ -36,9 +38,9 @@ It consists of a **Python Flask backend** (port 5000) and a **React + Vite front
 ChatGenius-AI/
 ├── backend/                  # Flask API server
 │   ├── app/
-│   │   ├── agents/           # AI routing, chat orchestration, query classification
+│   │   ├── agents/           # AI routing, multi-agent workflows, query classification
 │   │   ├── models/           # SQLAlchemy models (users, conversations, documents, knowledge bases, graph, etc.)
-│   │   ├── routes/           # REST API blueprints (auth, chat, documents, knowledge, research, voice, uploads, ...)
+│   │   ├── routes/           # REST API blueprints (auth, chat, documents, knowledge, research, voice, uploads, agent tasks, ...)
 │   │   └── services/         # Business logic (chat, documents, embeddings, RAG, graph, research, weather, news, reports)
 │   ├── migrations/           # Alembic database migrations
 │   ├── private_uploads/      # User-uploaded files (outside web root, gitignored)
@@ -52,8 +54,7 @@ ChatGenius-AI/
 │   ├── requirements.txt      # Python dependencies
 │   ├── run.py                # Application entry point
 │   └── seed_models.py        # Seeds default AI models into the database
-├── create_model.py           # Example Conversation model snippet
-├── docs/                     # Project documentation (empty)
+├── docs/                     # Project documentation
 ├── frontend/                 # React Vite SPA
 │   ├── src/
 │   │   ├── components/       # Chat, intelligence, knowledge, layout, sidebar components
@@ -194,6 +195,32 @@ The frontend will be available at `http://localhost:5173`.
 | `OLLAMA_DEFAULT_IMAGE_MODEL` | `llava:7b` | Default Ollama image model |
 | `OLLAMA_ENABLED` | `true` | Enable Ollama provider |
 | `AI_FALLBACK_ENABLED` | `true` | Fallback between providers |
+| `AGENT_MAX_LOOP_ITERATIONS` | `5` | Maximum execute/observe/reflect rounds per agent turn |
+| `AGENT_MAX_LOOP_TOOL_CALLS` | `10` | Maximum tool executions across all loop iterations |
+| `AGENT_MAX_REPLANS` | `2` | Maximum follow-up plans per agent turn |
+| `AGENT_LOOP_STALL_LIMIT` | `2` | Stop after this many iterations with no successful tool result |
+| `AGENT_LOOP_TIME_BUDGET_MS` | `0` | Wall-clock budget for the execution loop (`0` = unlimited) |
+| `AGENT_LOOP_REPLAN_ON_FAILURE` | `true` | Allow replanning after failed/aborted iterations |
+| `AGENT_AUTO_RETRY_TRANSIENT` | `true` | Retry a transient tool failure once (timeouts, 429/503, connection errors) |
+| `AGENT_TOOL_RETRY_BACKOFF_MS` | `250` | Base delay between tool retry attempts |
+| `AGENT_TOOL_RETRY_BACKOFF_MAX_MS` | `2000` | Maximum backoff delay between tool retry attempts |
+| `AGENT_OBSERVATION_MAX_FACTS` | `5` | Maximum extracted facts per observation |
+| `AGENT_OBSERVATION_SUMMARY_CHARS` | `500` | Maximum summary length for an observation |
+| `AGENT_REFLECTION_RETRY_TRANSIENT` | `false` | Return `continue` for transient failures instead of `abort` |
+| `AGENT_REFLECTION_PARTIAL_VERDICT` | `complete` | Verdict when required steps fail but partial results exist |
+| `AGENT_REFLECTION_MAX_RECOMMENDATIONS` | `5` | Maximum reflection recommendations |
+| `AGENT_REFLECTION_COUNT_SKIPPED` | `true` | Count skipped dependent steps as failures |
+| `AGENT_MODEL_REFLECTION_ENABLED` | `false` | Let the model judge observations; the deterministic verdict is used if the model fails |
+| `AGENT_HUMAN_APPROVAL_ENABLED` | `true` | Ask the user to approve confirmation-gated (write) tools |
+| `AGENT_APPROVAL_TIMEOUT_SECONDS` | `120` | Pending approval lifetime; a timeout is a denial |
+| `AGENT_MAX_SELECTED_TOOLS` | `4` | Maximum autonomous tool schemas exposed to the model per step |
+| `AGENT_TOOL_SELECTION_FALLBACK` | `true` | Expose all autonomous tools when no keyword/pattern matches |
+| `AGENT_TOOL_CHAINING_ENABLED` | `true` | Allow `{{step_id.path}}` output references in chained tool steps/calls |
+| `AGENT_TASK_PERSISTENCE_ENABLED` | `true` | Persist agent tasks and execution-loop checkpoints |
+| `AGENT_CHECKPOINT_RECOVERY_ENABLED` | `true` | Allow listing/resuming tasks from checkpoints |
+| `AGENT_TASK_MAX_CHECKPOINTS` | `100` | Maximum checkpoints retained per task |
+| `AGENT_TASK_STALE_SECONDS` | `300` | Age after which an unfinished running task is marked interrupted |
+
 | `AI_REQUEST_TIMEOUT` | `180` | AI request timeout (seconds) |
 | `RERANKER_ENABLED` | `true` | Local cross-encoder re-ranking |
 | `RERANKER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Re-ranking model |
@@ -253,6 +280,12 @@ All backend routes are prefixed with `/api`.
 | `/api/agent/tasks/<task_id>/resume` | POST | Resume an interrupted task from its latest checkpoint (JSON or SSE with `{"stream": true}`) |
 | `/api/agent/tasks/<task_id>/cancel` | POST | Cancel a recoverable agent task |
 | `/api/uploads` | POST | Upload a document |
+| `/api/agent/tasks` | GET | List persisted Agent Core tasks (owner-scoped) |
+| `/api/agent/tasks/<task_id>` | GET/DELETE | Inspect or delete a persisted agent task |
+| `/api/agent/tasks/<task_id>/checkpoints` | GET | List a task's checkpoint history |
+| `/api/agent/tasks/<task_id>/resume` | POST | Resume an interrupted task from its latest checkpoint (JSON or SSE with `{"stream": true}`) |
+| `/api/agent/tasks/<task_id>/cancel` | POST | Cancel a recoverable agent task |
+
 | `/api/documents` | GET | List user documents |
 | `/api/document-intelligence/...` | — | Classify, summarize, compare, extract entities |
 | `/api/knowledge-bases` | GET/POST | Manage RAG knowledge bases |
@@ -301,6 +334,26 @@ Get an API key from https://aistudio.google.com/apikey, set `GEMINI_API_KEY` and
 - Uploaded files and generated reports are stored in `private_uploads/` and `private_reports/`, outside the public web root.
 - JWT access tokens expire after 1 hour by default; revoked tokens are tracked in a blocklist.
 - The frontend dev server runs on `http://localhost:5173`; CORS is configured for that origin.
+
+## 📋 Phase 17 Checkpoint
+
+| Item | Status |
+|------|--------|
+| **Phase 16.11** | **Closed** |
+| **Gate A — Planning Review** | **Complete** ✅ |
+| **Gate B — Planning Acceptance** | **Approved** ✅ |
+| **Gate C — Implementation Authorization** | **PENDING** ⏳ |
+| Phase 16.11 Audits 1–3 | Complete |
+| Regression baseline | 643 passed, 34 skipped, 0 failed |
+| Documented limitations | 3 conditions carried forward (Gemini quota exhaustion, Excel ownership equivalence, partially verified scenarios) |
+| Git restrictions | Active — no staging/commits/cleanup without explicit authorization |
+| Production / test / config modifications | Not authorized |
+
+**Next action:** Await the Gate C Implementation Authorization Proposal for review, including V-01, V-02, and V-03 validation scope.
+
+**No implementation, staging, commits, or cleanup is authorized without explicit approval. The repository state remains preserved as previously reported.**
+
+---
 
 ## 📄 License
 
