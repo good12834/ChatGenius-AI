@@ -15,8 +15,9 @@ import Documents from "./pages/Documents"
 import KnowledgeBase from "./pages/KnowledgeBase"
 import KnowledgeBaseDetail from "./pages/KnowledgeBaseDetail"
 import MemorySettings from "./pages/MemorySettings"
-import SettingsPage from "./pages/SettingsPage";
-import ChatPage from "./pages/ChatPage"
+import Settings from "./pages/Settings"
+import Chat from "./pages/Chat"
+import Home from "./pages/Home"
 import AgentsPage from "./pages/AgentsPage"
 import AgentHistoryPage from "./pages/AgentHistoryPage"
 import UnifiedWorkflowPage from "./pages/UnifiedWorkflowPage"
@@ -61,10 +62,7 @@ function AppRoutes() {
       <Route
         path="/"
         element={
-          <Navigate
-            to={user ? "/dashboard" : "/login"}
-            replace
-          />
+          <Home />
         }
       />
 
@@ -109,11 +107,11 @@ function AppRoutes() {
         />
         <Route
           path="/settings"
-          element={<SettingsPage />}
+          element={<Settings />}
         />
         <Route
           path="/chat"
-          element={<ChatPage />}
+          element={<Chat />}
         />
         <Route
           path="/agents"
