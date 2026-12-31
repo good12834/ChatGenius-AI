@@ -3,6 +3,7 @@ import re
 import time
 
 from flask import current_app
+from sqlalchemy import select
 
 from app.extensions import db
 from app.agents.ai_router import UnifiedAIRouter
@@ -19,6 +20,12 @@ from app.services.tool_execution_service import ToolExecutionService
 from app.services.tool_router import ToolRouter
 
 logger = logging.getLogger(__name__)
+
+
+def _get_user_settings(user_id):
+    return db.session.scalar(
+        select(UserSettings).where(UserSettings.user_id == user_id)
+    )
 
 
 def _resolve_stream_route(message, requested_model):
@@ -89,7 +96,7 @@ class ChatOrchestrator:
         conversation = turn["conversation"]
 
         # Fetch user settings for memory-aware personalization.
-        user_settings = db.session.get(UserSettings, user.id)
+        user_settings = _get_user_settings(user.id)
 
         # Build memory-aware context when the conversation has memory enabled.
         if conversation.memory_enabled:
@@ -241,7 +248,7 @@ class ChatOrchestrator:
         conversation = turn["conversation"]
 
         # Fetch user settings for memory-aware personalization.
-        user_settings = db.session.get(UserSettings, user.id)
+        user_settings = _get_user_settings(user.id)
 
         # Build memory-aware context when the conversation has memory enabled.
         if conversation.memory_enabled:

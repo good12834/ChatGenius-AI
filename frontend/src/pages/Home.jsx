@@ -1,6 +1,7 @@
 
 
-import { useState, useNavigate } from "react";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Link } from "react-router-dom";
 
 const features = [
@@ -138,7 +139,7 @@ export default function HomePage() {
               <Link
                 key={label}
                 to={href}
-                className="text-sm text-slate-400 transition hover:text-white"
+                className="text-sm text-slate-400 transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:ring-2 focus-ring-violet-500"
               >
                 {label}
               </Link>
@@ -329,7 +330,7 @@ export default function HomePage() {
                 </p>
                 <Link
                   to="/register"
-                  className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-violet-400 transition group-hover:gap-3"
+                  className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-violet-400 transition group-hover:gap-3 focus-visible:outline focus-visible:outline-2 focus-visible:ring-2 focus-ring-violet-500"
                 >
                   Explore <ArrowIcon />
                 </Link>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "react-hot-toast";
 
 import ChatLayout from "../components/layout/ChatLayout";
@@ -25,6 +26,18 @@ export default function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [memoryEnabled, setMemoryEnabled] = useState(null);
 
+  const location = useLocation();
+  const navigate = useNavigate();
+  const statePrompt =
+    typeof location.state?.initialPrompt === "string" &&
+    location.state.initialPrompt.trim()
+      ? location.state.initialPrompt
+      : null;
+  const initialMessage = statePrompt
+    ? null
+    : new URLSearchParams(location.search).get("message");
+  const [draft, setDraft] = useState(statePrompt ?? "");
+
   const abortRef = useRef(null);
 
   useEffect(() => {
@@ -34,6 +47,35 @@ export default function ChatPage() {
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!statePrompt) return;
+
+    navigate(location.pathname, {
+      replace: true,
+      state: null,
+    });
+  }, [statePrompt, location.pathname, navigate]);
+
+  useEffect(() => {
+    if (initialMessage && !statePrompt && !activeId && !isLoading) {
+      ;(async () => {
+        try {
+          const created = await createConversation({
+            title: initialMessage.slice(0, 50),
+          });
+          const conversation = created.conversation || created;
+          setActiveId(conversation.id);
+          await loadConversations();
+        } catch (error) {
+          console.error(
+            "Failed to create conversation from initial message:",
+            error
+          );
+        }
+      })();
+    }
+  }, [initialMessage, statePrompt, activeId, isLoading]);
 
   async function loadConversations() {
     try {
@@ -371,6 +413,8 @@ export default function ChatPage() {
         conversationId={activeId}
         memoryEnabled={memoryEnabled}
         onToggleMemory={handleToggleMemory}
+        draft={draft}
+        onDraftChange={setDraft}
         recoveryPanel={
           <AgentTaskRecovery
             key={activeId ?? "no-conversation"}

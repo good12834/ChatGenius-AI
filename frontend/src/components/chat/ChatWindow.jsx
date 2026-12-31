@@ -19,6 +19,8 @@ export default function ChatWindow({
   memoryEnabled,
   onToggleMemory,
   recoveryPanel = null,
+  draft,
+  onDraftChange,
 }) {
   const bottomRef = useRef(null);
 
@@ -118,6 +120,8 @@ export default function ChatWindow({
         onSend={onSend}
         isLoading={isLoading}
         onStop={onStop}
+        value={draft}
+        onChange={onDraftChange}
       />
     </main>
   );

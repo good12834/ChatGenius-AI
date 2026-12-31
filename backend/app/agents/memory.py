@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import select
+
 from app.agents.contracts import StepOutcome
 from app.extensions import db
 from app.models import DocumentSession, UploadedFile, UserSettings
@@ -51,7 +53,9 @@ def build_agent_context(
 ) -> AgentContext:
     """Assemble memory, history, and attached-document metadata."""
     memory_enabled = bool(getattr(conversation, "memory_enabled", True))
-    user_settings = db.session.get(UserSettings, user_id)
+    user_settings = db.session.scalar(
+        select(UserSettings).where(UserSettings.user_id == user_id)
+    )
 
     # History includes the current user message; strip it for "previous".
     previous = history[:-1] if history else []

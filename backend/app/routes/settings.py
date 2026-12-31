@@ -1,5 +1,7 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
 from app.models import User, UserSettings
@@ -24,12 +26,26 @@ def get_current_user():
     return db.session.get(User, user_id)
 
 
+def _get_user_settings(user_id):
+    return db.session.scalar(
+        select(UserSettings).where(UserSettings.user_id == user_id)
+    )
+
+
 def _get_or_create_settings(user):
-    settings = db.session.get(UserSettings, user.id)
-    if not settings:
-        settings = UserSettings(user_id=user.id)
-        db.session.add(settings)
+    settings = _get_user_settings(user.id)
+    if settings:
+        return settings
+
+    settings = UserSettings(user_id=user.id)
+    db.session.add(settings)
+    try:
         db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        settings = _get_user_settings(user.id)
+        if not settings:
+            raise
     return settings
 
 

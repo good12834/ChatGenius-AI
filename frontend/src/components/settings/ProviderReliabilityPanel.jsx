@@ -158,7 +158,7 @@ export default function ProviderReliabilityPanel() {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, []);
 
   if (loading) {
     return (

@@ -1,6 +1,26 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
+@theme {
+  --color-dash-bg: #0b0d17;
+  --color-dash-sidebar: #101322;
+  --color-dash-card: #151a2b;
+  --color-dash-elevated: #1c2236;
+  --color-dash-accent: #8b5cf6;
+  --color-dash-accent-strong: #7c3aed;
+  --color-dash-blue: #3b82f6;
+  --color-dash-blue-strong: #2563eb;
+  --color-dash-success: #22c55e;
+  --color-dash-warning: #f59e0b;
+  --color-dash-danger: #ef4444;
+  --color-dash-text: #f8fafc;
+  --color-dash-muted: #94a3b8;
+  --color-dash-border: #252c40;
+  --radius-dash-card: 1rem;
+  --shadow-dash-card: 0 1px 0 rgb(255 255 255 / 0.03) inset,
+    0 24px 48px -24px rgb(0 0 0 / 0.65);
+}
+
 html,
 body,
 #root {
@@ -66,4 +86,8 @@ select {
 
 button:disabled {
   cursor: not-allowed;
+}
+
+.dashboard-shell {
+  color-scheme: dark;
 }

@@ -10,12 +10,16 @@ import { AuthProvider, useAuth } from "./context/AuthContext"
 
 import Login from "./pages/Login"
 import Register from "./pages/Register"
-import Dashboard from "./pages/Dashboard"
+import DashboardLayout from "./layouts/DashboardLayout"
+import DashboardOverview from "./pages/dashboard/DashboardOverview"
 import Documents from "./pages/Documents"
 import KnowledgeBase from "./pages/KnowledgeBase"
 import KnowledgeBaseDetail from "./pages/KnowledgeBaseDetail"
 import MemorySettings from "./pages/MemorySettings"
 import Settings from "./pages/Settings"
+import Pricing from "./pages/Pricing"
+import Docs from "./pages/Docs"
+import Help from "./pages/Help"
 import Chat from "./pages/Chat"
 import Home from "./pages/Home"
 import AgentsPage from "./pages/AgentsPage"
@@ -47,7 +51,7 @@ function GuestRoute({ children }) {
 }
 
 function AppRoutes() {
-  const { user, loading } = useAuth()
+  const { loading } = useAuth()
 
   if (loading) {
     return (
@@ -85,10 +89,12 @@ function AppRoutes() {
       />
 
       <Route element={<ProtectedRoute />}>
-        <Route
-          path="/dashboard"
-          element={<Dashboard />}
-        />
+        <Route element={<DashboardLayout />}>
+          <Route
+            path="/dashboard"
+            element={<DashboardOverview />}
+          />
+        </Route>
         <Route
           path="/documents"
           element={<Documents />}
@@ -132,6 +138,18 @@ function AppRoutes() {
         <Route
           path="/debugging"
           element={<DebuggingPage />}
+        />
+        <Route
+          path="/pricing"
+          element={<Pricing />}
+        />
+        <Route
+          path="/docs"
+          element={<Docs />}
+        />
+        <Route
+          path="/help"
+          element={<Help />}
         />
         <Route
           path="/repair"
